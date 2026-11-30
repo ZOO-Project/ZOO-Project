@@ -329,6 +329,12 @@ int zoo_python_support(maps** main_conf,map* request,service* s,maps **real_inpu
           free(*real_outputs);
           isNotNull=true;
           *real_outputs=mapsFromPyDict(arg3);
+          if(*real_outputs==NULL){
+            errorException(main_conf,
+              "Invalid Python service output structure.",
+              "NoApplicableCode",NULL);
+            res=-1;
+          }
         }
 #ifdef DEBUG
         fprintf(stderr,"Result of call: %i\n", PyInt_AsLong(pValue));
@@ -640,6 +646,8 @@ maps* mapsFromPyDict(PyDictObject* t){
   maps* cursor=NULL;
   if(t==(PyDictObject*) Py_None)
     return NULL;
+  if(!PyDict_Check((PyObject*)t))
+    return NULL;
   PyObject* list=PyDict_Keys((PyObject*)t);
   int nb=PyList_Size(list);
   int i;
@@ -651,6 +659,12 @@ maps* mapsFromPyDict(PyDictObject* t){
 #endif
     key=PyList_GetItem(list,i);
     value=PyDict_GetItem((PyObject*)t,key);
+    if(!PyUnicode_Check(key) || value==NULL || !PyDict_Check(value)){
+      Py_DECREF(list);
+      if(res!=NULL)
+        freeMaps(&res);
+      return NULL;
+    }
 #ifdef DEBUG
     fprintf(stderr,">> %s %d DEBUG VALUES : %s => %s\n",
 	    __FILE__,__LINE__,
@@ -660,8 +674,18 @@ maps* mapsFromPyDict(PyDictObject* t){
     cursor->content=mapFromPyDict((PyDictObject*)value);
     PyObject* cname=PyString_FromString("child");
     PyObject* childs=PyDict_GetItem((PyObject*)value,cname);
-    if(childs!=NULL)
+    if(childs!=NULL){
+      if(!PyDict_Check(childs)){
+        Py_DECREF(cname);
+        Py_DECREF(list);
+        if(res!=NULL)
+          freeMaps(&res);
+        freeMaps(&cursor);
+        free(cursor);
+        return NULL;
+      }
       cursor->child=mapsFromPyDict((PyDictObject*)childs);
+    }
     Py_DECREF(cname);
 #ifdef DEBUG
     dumpMap(cursor->content);
@@ -734,6 +758,8 @@ maps* _mapsFromPyDict(PyDictObject* t){
  */
 map* mapFromPyDict(PyDictObject* t){
   map* res=NULL;
+  if(t==(PyDictObject*) Py_None || !PyDict_Check((PyObject*)t))
+    return NULL;
   PyObject* list=PyDict_Keys((PyObject*)t);
   if(list==(PyObject*) Py_None)
     return NULL;
@@ -744,6 +770,10 @@ map* mapFromPyDict(PyDictObject* t){
   for(i=0;i<nb;i++){
     key=PyList_GetItem(list,i);
     value=PyDict_GetItem((PyObject*)t,key);
+    if(!PyUnicode_Check(key) || value==NULL){
+      Py_DECREF(list);
+      return res;
+    }
 #ifdef DEBUG
     fprintf(stderr,">> DEBUG VALUES : %s => %s\n",
 	    PyString_AsString(key),PyString_AsString(value));
