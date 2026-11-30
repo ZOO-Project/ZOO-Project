@@ -2923,7 +2923,7 @@ int runRequest(map** inputs) {
           fwrite(pmsResponse->value,sizeof(char),atoi(pmsResponseFile->value),stdout);
           fflush(stdout);
         }else
-          printf(pmsResponse->value);
+          printf("%s", pmsResponse->value);
       }
       return 0;
     }
@@ -4615,7 +4615,7 @@ int runRequest(map** inputs) {
                 if(pmORequestMethod!=NULL && strncasecmp(pmORequestMethod->value,"put",3)==0){
                 }
                 else{
-                  printf(jsonStr);
+                  printf("%s", jsonStr);
                   printf("\n");
                   fflush(stdout);
                 }
@@ -4802,7 +4802,7 @@ int runRequest(map** inputs) {
           }
         }
         if(getMapFromMaps(pmsaConfig,"lenv","no-content")==NULL){
-          printf(pmResponseObject->value);
+          printf("%s", pmResponseObject->value);
           printf("\n");
         }
         fflush(stdout);
@@ -6237,7 +6237,7 @@ runAsyncRequest (maps** ppmsConf, map ** ppmLenv, map ** irequest_inputs,json_ob
                     printf("Status: 200 OK \r\n\r\n");
                   }
                   const char* jsonStr=json_object_to_json_string_ext(res,JSON_C_TO_STRING_NOSLASHESCAPE);
-                  printf(jsonStr);
+                  printf("%s", jsonStr);
                   printf("\n");
                   fflush(stdout);
                 }
