@@ -915,6 +915,36 @@ int _fetchService(registry* zooRegistry,maps** pmsConf,service** spService, map*
 }
 
 /**
+ * Put back the lenv.message value saved before a lookup that is allowed to
+ * fail (or remove the key when it did not exist).
+ *
+ * @param pmsConf the maps pointer to the content of main.cfg file
+ * @param pcaSaved the saved value (freed here) or NULL if there was none
+ */
+static void restoreLenvMessage(maps* pmsConf,char* pcaSaved){
+  if(pcaSaved!=NULL){
+    setMapInMaps(pmsConf,"lenv","message",pcaSaved);
+    free(pcaSaved);
+    return;
+  }
+  maps* pmsLenv=getMaps(pmsConf,"lenv");
+  if(pmsLenv==NULL)
+    return;
+  map** ppmCursor=&pmsLenv->content;
+  while(*ppmCursor!=NULL){
+    if(strcasecmp((*ppmCursor)->name,"message")==0){
+      map* pmRemoved=*ppmCursor;
+      *ppmCursor=pmRemoved->next;
+      pmRemoved->next=NULL;
+      freeMap(&pmRemoved);
+      free(pmRemoved);
+      return;
+    }
+    ppmCursor=&(*ppmCursor)->next;
+  }
+}
+
+/**
  * Parse the ZOO-Service ZCFG to fill the service datastructure
  *
  * @param zooRegistry the populated registry
@@ -939,13 +969,25 @@ int fetchService(registry* zooRegistry,maps** pmsConf,service** spService, map* 
       setMapInMaps(m,"lenv","can_continue","false");
     else
       setMapInMaps(m,"lenv","can_continue","true");
+    // The lookup in the namespace folder may fail (e.g. securityOut or
+    // Notify only exist in pcDir): readServiceFile then sets lenv.message
+    // to "file not found", which would replace the message of the error
+    // being reported (a failed DeployProcess, for instance). Keep it.
+    map* pmMessage=getMapFromMaps(m,"lenv","message");
+    char* pcaSavedMessage=(pmMessage!=NULL && pmMessage->value!=NULL)?zStrdup(pmMessage->value):NULL;
     res=_fetchService(zooRegistry, &m, spService, request_inputs, conf_dir,
                       cIdentifier, funcError);
     if(res!=0 && strncmp(conf_dir,pcDir,strlen(pcDir))!=0){
       setMapInMaps(m,"lenv","can_continue","false");
       res=_fetchService(zooRegistry, &m, spService, request_inputs, pcDir,
                         cIdentifier, funcError);
+      if(res==0){
+        restoreLenvMessage(m,pcaSavedMessage);
+        pcaSavedMessage=NULL;
+      }
     }
+    if(pcaSavedMessage!=NULL)
+      free(pcaSavedMessage);
   }else{
     setMapInMaps(m,"lenv","can_continue","false");
     res=_fetchService(zooRegistry, &m, spService, request_inputs, conf_dir,
