@@ -713,12 +713,14 @@ void recordRequest(maps* pmsConf,map* pcaInputs){
  * Update the current status of the running service.
  *
  * @param pmsConf the map containing the setting of the main.cfg file
- * @return 0 on success, -2 if shmget failed, -1 if shmat failed
+ * @return 0 on success, -1 if usid is invalid
  */
 int _updateStatus(maps* pmsConf){
   int iZooDsNb=getCurrentId(pmsConf);
   int iCreated=0;
   map *pmUsid=getMapFromMaps(pmsConf,"lenv","usid");
+  if(pmUsid!=NULL && isValidUuid(pmUsid->value)!=1)
+    return -1;
   map *pmStatus=getMapFromMaps(pmsConf,"lenv","status");
   map *pmMessage=getMapFromMaps(pmsConf,"lenv","message");
   map *pmSchema=getMapFromMaps(pmsConf,"database","schema");

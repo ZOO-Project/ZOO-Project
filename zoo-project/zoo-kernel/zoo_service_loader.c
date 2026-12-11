@@ -774,6 +774,7 @@ int _fetchService(registry* zooRegistry,maps** pmsConf,service** spService, map*
   map* pmExecutionType=getMapFromMaps(m,"main","executionType");
   map* pmContinue=getMapFromMaps(m,"lenv","can_continue");
   map* import = getMapFromMaps (m, IMPORTSERVICE, cIdentifier);
+  ZOO_DEBUG("Fetching service for identifier: %s", cIdentifier);
   if (import != NULL && import->value != NULL) { 
     strncpy(tmps1, import->value, 1024);
     setMapInMaps (m, "lenv", "Identifier", cIdentifier);
@@ -809,6 +810,7 @@ int _fetchService(registry* zooRegistry,maps** pmsConf,service** spService, map*
   if(getMapFromMaps(m,"lenv","dbIssue")!=NULL || metadb_id<=0){
     ZOO_ERROR("CONNECTING METADB");
   }
+  ZOO_DEBUG("Fetching service for identifier: %s", cIdentifier);
   if(metadb_id>0){
     *spService=extractServiceFromDb(m,cIdentifier,0);
     close_sql(m,metadb_id-1);
@@ -981,7 +983,7 @@ int _fetchServicesForDescription(registry* zooRegistry, maps** ppmsConf, char* r
   int scount = 0;
   struct dirent *dp;
   map* pmContinue=getMapFromMaps(m,"lenv","can_continue");
-
+  ZOO_DEBUG("Starting fetch services for description with inputs: %s", orig);
   zDup2 (fileno (stderr), fileno (stdout));
   if (strcasecmp ("all", orig) == 0)
     {
@@ -2431,6 +2433,28 @@ createProcess (maps * m, map * request_inputs, service * s1, char *opts,
 }
 #endif
 
+/**
+ * Parse the OpenAPI specification (oas.cfg) configuration file.
+ *
+ * @param pmsConfig the maps structure to hold the configuration
+ * @param pccPath the base path for the configuration file
+ * @param request_inputs the request parameters map
+ * @return the parsed maps structure (freed by the caller), or NULL on failure
+ */
+maps* parseOpenApiConfig(maps* pmsConfig, const char* pccPath, map* request_inputs) {
+  map* pmMetapath = getMapOrFill (&request_inputs, "metapath", "");
+  char acConfFile[1024];
+  maps* pmsaResult = (maps *) malloc (MAPS_SIZE);
+  pmsaResult->content = NULL;
+  pmsaResult->child = NULL;
+  pmsaResult->next = NULL;
+  snprintf (acConfFile, 1024, "%s/%s/oas.cfg", pccPath, pmMetapath->value);
+  if (conf_read (acConfFile, pmsaResult) == 2) {
+    free (pmsaResult);
+    return NULL;
+  }
+  return pmsaResult;
+}
 
 /**
  * Process the request.
@@ -2664,6 +2688,103 @@ int runRequest(map** inputs) {
     map* cors=getMapFromMaps(pmsaConfig,"main","cors");
     if(cors!=NULL && strncasecmp(cors->value,"true",4)==0){
       char *encoding=getEncoding(pmsaConfig);
+
+      maps* pmsaOasConfig = parseOpenApiConfig(pmsaConfig, ntmp, request_inputs);
+      if(cgiQueryString != NULL && pmsaOasConfig!=NULL){
+        char* pcPath=cgiQueryString;
+        if(strlen(cgiQueryString)==1)
+          pcPath = (char*) "root";
+        else
+          pcPath = cgiQueryString + 1;
+        char* pcaAllowHeader = NULL;
+        char* pcaAcceptPost = NULL;
+        const char* pccAcceptHeader=NULL;
+        const char* pccTemplate=getOpenApiPathTemplate(pmsaOasConfig,pcPath);
+        maps* pmsTmp=(pccTemplate!=NULL)?getMaps(pmsaOasConfig,pccTemplate):NULL;
+        //maps* pmsTmp=getMaps(pmsaOasConfig,pcPath);
+        if(pmsTmp!=NULL){
+          map* pmLength=getMap(pmsTmp->content,"length");
+          int iLen=1;
+          if(pmLength!=NULL){
+            iLen = atoi(pmLength->value);
+          }
+          for(int i=0;i<iLen;i++){
+            map* pmItem=getMapArray(pmsTmp->content, "method", i);
+            if(pmItem!=NULL){
+              char* pcaMethod=zStrdup(pmItem->value);
+              for(char* pcCursor=pcaMethod;*pcCursor!=0;pcCursor++)
+                *pcCursor=toupper((unsigned char)*pcCursor);
+
+              pccAcceptHeader=NULL;
+              if(strcmp(pcaMethod,"POST")==0)
+                pccAcceptHeader="Accept-Post";
+              else if(strcmp(pcaMethod,"PUT")==0)
+                pccAcceptHeader="Accept-Put";
+              else if(strcmp(pcaMethod,"PATCH")==0)
+                pccAcceptHeader="Accept-Patch";
+
+              ZOO_DEBUG("Accept header: %s", pccAcceptHeader);
+
+              if(pccAcceptHeader!=NULL){
+                map* pmRequestBodyLength=getMapArray(pmsTmp->content,"requestBody_length",i);
+                int iRequestBodyLength = 1;
+                if(pmRequestBodyLength!=NULL)
+                  iRequestBodyLength = atoi(pmRequestBodyLength->value);
+
+                char* pcaRequestBodyItem = (char*) malloc(112 * sizeof(char));
+                if(i>0)
+                  sprintf(pcaRequestBodyItem, "requestBody_%d", i);
+                else
+                  sprintf(pcaRequestBodyItem, "requestBody");
+                for(int j=0;j<iRequestBodyLength;j++){
+                  map* pmRequestBodyItem=getMapArray(pmsTmp->content,pcaRequestBodyItem,j);
+                  if(pmRequestBodyItem!=NULL){
+                    maps* pmsRequestBodyItem = getMaps(pmsaOasConfig, pmRequestBodyItem->value);
+                    if(pmsRequestBodyItem!=NULL){
+                      map* pmType = getMap(pmsRequestBodyItem->content, "type");
+                      if(pmType!=NULL){
+                        ZOO_DEBUG("Request body type: %s", pmType->value);
+                        if(pcaAcceptPost==NULL)
+                          pcaAcceptPost = zStrdup(pmType->value);
+                        else{
+                          char* pcaTmp=zStrdup(pcaAcceptPost);
+                          pcaAcceptPost = (char*) realloc(pcaAcceptPost, strlen(pcaTmp) + strlen(pmType->value) + 3);
+                          sprintf(pcaAcceptPost, "%s, %s", pcaTmp, pmType->value);
+                          free(pcaTmp);
+                        }
+                      }
+                    }
+                  }
+                }
+                if(pcaAcceptPost!=NULL){
+                  ZOO_DEBUG("Setting header %s: %s", pccAcceptHeader, pcaAcceptPost);
+                  setMapInMaps(pmsaConfig,"headers",pccAcceptHeader, pcaAcceptPost);
+                  free(pcaAcceptPost);
+                }
+                free(pcaRequestBodyItem);
+              }
+
+              if(pcaAllowHeader==NULL)
+                pcaAllowHeader = pcaMethod;
+              else{
+                char* pcaTmp=zStrdup(pcaAllowHeader);
+                pcaAllowHeader = (char*) realloc(pcaAllowHeader, strlen(pcaTmp) + strlen(pcaMethod) + 3);
+                sprintf(pcaAllowHeader, "%s, %s", pcaTmp, pcaMethod);
+                free(pcaTmp);
+                free(pcaMethod);
+              }
+            }
+          }
+        }
+        if(pcaAllowHeader!=NULL){
+          setMapInMaps(pmsaConfig,"headers","Allow",pcaAllowHeader);
+          free(pcaAllowHeader);
+        }
+      }
+      if(pmsaOasConfig!=NULL){
+        freeMaps(&pmsaOasConfig);
+        free(pmsaOasConfig);
+      }
       printHeaders(&pmsaConfig);
       printf("Content-Type: text/plain; charset=%s\r\nStatus: 200 OK\r\n\r\n",encoding);
       printf(_("CORS is enabled.\r\n"));
@@ -2794,22 +2915,15 @@ int runRequest(map** inputs) {
       pcaCgiQueryString=zStrdup(cgiQueryString);
 
     // Parse the oas.cfg file
-    r_inputs = getMapOrFill (&request_inputs, "metapath", "");
-    char conf_file1[10240];
-    maps* m1 = (maps *) malloc (MAPS_SIZE);
-    m1->content = NULL;
-    m1->child = NULL;
-    m1->next = NULL;
-    snprintf (conf_file1, 10240, "%s/%s/oas.cfg", ntmp, r_inputs->value);
-    if (conf_read (conf_file1, m1) == 2) {
+    maps* pmsaOasConfig = parseOpenApiConfig(pmsaConfig, ntmp, request_inputs);
+    if (pmsaOasConfig == NULL) {
       errorException (NULL, _("Unable to load the oas.cfg file."),
                       "InternalError", NULL);
-      free (m1);
       return 1;
     }
-    addMapsToMaps(&pmsaConfig,m1);
-    freeMaps(&m1);
-    free(m1);
+    addMapsToMaps(&pmsaConfig,pmsaOasConfig);
+    freeMaps(&pmsaOasConfig);
+    free(pmsaOasConfig);
     initAllEnvironment(pmsaConfig,request_inputs,ntmp,"jrequest");
     setSecurityFlags(pmsaConfig,pcaCgiQueryString);
     // In case security is activated, then execute the security module
@@ -2923,7 +3037,7 @@ int runRequest(map** inputs) {
           fwrite(pmsResponse->value,sizeof(char),atoi(pmsResponseFile->value),stdout);
           fflush(stdout);
         }else
-          printf(pmsResponse->value);
+          printf("%s",pmsResponse->value);
       }
       return 0;
     }
@@ -4571,6 +4685,7 @@ int runRequest(map** inputs) {
                 setMapInMaps(pmsaConfig,"lenv","oIdentifier",pmDeployed->value);
                 json_object *res3=json_object_new_object();
                 json_object *res4=json_object_new_array();
+                setMapInMaps(pmsaConfig,"lenv","processValidators","true");
                 int t=fetchServicesForDescription(NULL, &pmsaConfig, pmDeployed->value,
                                                   printGetCapabilitiesForProcessJ,
                                                   (void*) res4, (void*) res3, ntmp,
@@ -4615,7 +4730,7 @@ int runRequest(map** inputs) {
                 if(pmORequestMethod!=NULL && strncasecmp(pmORequestMethod->value,"put",3)==0){
                 }
                 else{
-                  printf(jsonStr);
+                  printf("%s",jsonStr);
                   printf("\n");
                   fflush(stdout);
                 }
@@ -4802,7 +4917,7 @@ int runRequest(map** inputs) {
           }
         }
         if(getMapFromMaps(pmsaConfig,"lenv","no-content")==NULL){
-          printf(pmResponseObject->value);
+          printf("%s",pmResponseObject->value);
           printf("\n");
         }
         fflush(stdout);
@@ -6237,7 +6352,7 @@ runAsyncRequest (maps** ppmsConf, map ** ppmLenv, map ** irequest_inputs,json_ob
                     printf("Status: 200 OK \r\n\r\n");
                   }
                   const char* jsonStr=json_object_to_json_string_ext(res,JSON_C_TO_STRING_NOSLASHESCAPE);
-                  printf(jsonStr);
+                  printf("%s",jsonStr);
                   printf("\n");
                   fflush(stdout);
                 }

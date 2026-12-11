@@ -64,6 +64,25 @@ int isValidUuid(const char *pccUuid) {
   return 1;
 }
 
+#define ZOO_ALNUM_CHARS \
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+/**
+ * Verify that a string is non-empty, not longer than iMaxLen and only
+ * contains characters from pccAllowed.
+ *
+ * @param pccValue the string to validate (null-terminated)
+ * @param iMaxLen the maximum allowed length of the string
+ * @param pccAllowed a string containing all allowed characters
+ * @return 1 if the string is valid, 0 otherwise
+ */
+static int isValidToken(const char* pccValue,size_t iMaxLen,const char* pccAllowed){
+  if(pccValue==NULL)
+    return 0;
+  size_t iLen=strlen(pccValue);
+  return (iLen>0 && iLen<=iMaxLen && strspn(pccValue,pccAllowed)==iLen);
+}
+
 /**
  * Verify if a string is a valid session identifier.
  *
@@ -77,22 +96,41 @@ int isValidUuid(const char *pccUuid) {
  * @param pccSessId the string to validate (null-terminated)
  * @return 1 if the session identifier is valid, 0 otherwise
  */
-int isValidSessionId(const char *pccSessId) {
-  if (pccSessId == NULL || pccSessId[0] == '\0') {
-    return 0;
-  }
-  size_t len = 0;
-  for (const char *pccCur = pccSessId; *pccCur != '\0'; pccCur++) {
-    if (++len > ZOO_SESSID_MAX_LENGTH) {
-      return 0;
-    }
-    unsigned char c = (unsigned char) *pccCur;
-    if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
-          (c >= '0' && c <= '9') || c == '-' || c == '_')) {
-      return 0;
-    }
-  }
-  return 1;
+int isValidSessionId(const char* pccSessId){
+  return isValidToken(pccSessId,ZOO_SESSID_MAX_LENGTH,
+                      ZOO_ALNUM_CHARS "_-");
+}
+
+/**
+ * Verify if a string is a valid process identifier.
+ *
+ * A process identifier is used to uniquely identify a process within the system.
+ * It must:
+ *  - be non-NULL and non-empty,
+ *  - not exceed 256 characters,
+ *  - only contain characters from [A-Za-z0-9._:-].
+ *
+ * @param pccPid the string to validate (null-terminated)
+ * @return 1 if the process identifier is valid, 0 otherwise
+ */
+int isValidProcessId(const char *pccPid){
+  return isValidToken(pccPid,256,
+                      ZOO_ALNUM_CHARS "._:-");
+}
+
+/**
+ * Verify if a string is a valid date-time.
+ *
+ * A date-time string must:
+ *  - be non-NULL and non-empty,
+ *  - not exceed 64 characters,
+ *  - only contain characters from [0-9TtZz:.\+- ].
+ *
+ * @param pccDateTime the string to validate (null-terminated)
+ * @return 1 if the date-time string is valid, 0 otherwise
+ */
+int isValidDateTime(const char *pccDateTime){
+  return isValidToken(pccDateTime,64,"0123456789TtZz:.+- ");
 }
 
 /**

@@ -73,7 +73,7 @@ extern "C" {
   /**
    * Definitions of acceptable final status
    */
-  static char oapipStatus[5][11]={
+  static char /*aacsOapipStatus*/oapipStatus[5][11]={
     "successful",
     "failed",
     "running",

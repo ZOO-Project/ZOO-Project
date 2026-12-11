@@ -237,8 +237,9 @@ void printAssociatedLinks(maps** ppmsConf){
         }
         printf("\r\n");
       }
-      json_object_put(jobj);
     }
+    if(jobj!=NULL)
+      json_object_put(jobj);
   }
   maps* pmsLinks=getMaps(pmsConf,"headers_links");
   if(pmsLinks!=NULL){

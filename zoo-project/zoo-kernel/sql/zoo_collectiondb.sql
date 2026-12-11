@@ -320,11 +320,25 @@ create table CollectionDB.ows_Process (
     mutable boolean,
     process_description_xml text,
     private_metadata_id int references CollectionDB.zoo_PrivateMetadata(id) ON DELETE CASCADE,
-    user_id int REFERENCES public.users(id) ON DELETE CASCADE
+    user_id int REFERENCES public.users(id) ON DELETE CASCADE,
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    revision uuid NOT NULL DEFAULT gen_random_uuid()
 ); -- inherits (CollectionDB.Descriptions);
+
 alter table CollectionDB.ows_Process add constraint codb_process_id unique (id);
 alter table CollectionDB.ows_Process add constraint codb_process_identifier unique (identifier,user_id);
 CREATE TRIGGER ows_Process_proc AFTER INSERT ON CollectionDB.ows_Process FOR EACH ROW EXECUTE PROCEDURE update_Description();
+
+CREATE OR REPLACE FUNCTION CollectionDB.touch_process_revision() RETURNS trigger AS $$
+BEGIN
+  NEW.updated_at := now();
+  NEW.revision := gen_random_uuid();
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER ows_Process_touch BEFORE UPDATE ON CollectionDB.ows_Process
+  FOR EACH ROW EXECUTE PROCEDURE CollectionDB.touch_process_revision();
 
 create table CollectionDB.InputInputAssignment (
     id serial primary key,
@@ -402,19 +416,21 @@ create table CollectionDB.ProcessOutputAssignment (
 );
 
 CREATE OR REPLACE VIEW public.ows_process AS
-       (SELECT
-	id,
-	identifier,
-	title,
-	abstract,
+(SELECT
+    id,
+    identifier,
+    title,
+    abstract,
     version,
-	(SELECT service_type FROM CollectionDB.zoo_ServiceTypes WHERE id = (SELECT service_type_id FROM CollectionDB.zoo_DeploymentMetadata WHERE id = (SELECT deployment_metadata_id FROM CollectionDB.PrivateMetadataDeploymentmetadataAssignment WHERE private_metadata_id=(SELECT id FROM CollectionDB.zoo_PrivateMetadata WHERE id = CollectionDB.ows_Process.private_metadata_id)))) as service_type,
-	(SELECT executable_name FROM CollectionDB.zoo_DeploymentMetadata WHERE id = (SELECT deployment_metadata_id FROM CollectionDB.PrivateMetadataDeploymentmetadataAssignment WHERE private_metadata_id=(SELECT id FROM CollectionDB.zoo_PrivateMetadata WHERE id = CollectionDB.ows_Process.private_metadata_id))) as service_provider,
-	(SELECT configuration_identifier FROM CollectionDB.zoo_DeploymentMetadata WHERE id = (SELECT deployment_metadata_id FROM CollectionDB.PrivateMetadataDeploymentmetadataAssignment WHERE private_metadata_id=(SELECT id FROM CollectionDB.zoo_PrivateMetadata WHERE id = CollectionDB.ows_Process.private_metadata_id))) as conf_id,
-	mutable,
-	availability,
-	user_id
-	FROM CollectionDB.ows_Process
-	WHERE
-	 availability
-	);
+    (SELECT service_type FROM CollectionDB.zoo_ServiceTypes WHERE id = (SELECT service_type_id FROM CollectionDB.zoo_DeploymentMetadata WHERE id = (SELECT deployment_metadata_id FROM CollectionDB.PrivateMetadataDeploymentmetadataAssignment WHERE private_metadata_id=(SELECT id FROM CollectionDB.zoo_PrivateMetadata WHERE id = CollectionDB.ows_Process.private_metadata_id)))) as service_type,
+    (SELECT executable_name FROM CollectionDB.zoo_DeploymentMetadata WHERE id = (SELECT deployment_metadata_id FROM CollectionDB.PrivateMetadataDeploymentmetadataAssignment WHERE private_metadata_id=(SELECT id FROM CollectionDB.zoo_PrivateMetadata WHERE id = CollectionDB.ows_Process.private_metadata_id))) as service_provider,
+    (SELECT configuration_identifier FROM CollectionDB.zoo_DeploymentMetadata WHERE id = (SELECT deployment_metadata_id FROM CollectionDB.PrivateMetadataDeploymentmetadataAssignment WHERE private_metadata_id=(SELECT id FROM CollectionDB.zoo_PrivateMetadata WHERE id = CollectionDB.ows_Process.private_metadata_id))) as conf_id,
+    mutable,
+    availability,
+    user_id,
+    updated_at,
+    revision
+    FROM CollectionDB.ows_Process
+    WHERE
+    availability
+);

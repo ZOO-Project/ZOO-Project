@@ -1102,6 +1102,18 @@ extern "C" {
 #endif
     if(serviceIsFilter(pmsConf,serv->name))
       return;
+    map* pmValidators=getMapFromMaps(pmsConf,"lenv","processValidators");
+    if(doc==NULL || (pmValidators!=NULL && strncasecmp(pmValidators->value,"true",4)==0)){
+      map* pmUpdatedAt=getMap(serv->content,"updated_at");
+      if(pmUpdatedAt!=NULL && strlen(pmUpdatedAt->value)>0)
+        setMapInMaps(pmsConf,"headers","Last-Modified",pmUpdatedAt->value);
+      map* pmRevision=getMap(serv->content,"revision");
+      if(pmRevision!=NULL && strlen(pmRevision->value)>0){
+        char acETag[39];
+        snprintf(acETag,39,"\"%s\"",pmRevision->value);
+        setMapInMaps(pmsConf,"headers","ETag",acETag);
+      }
+    }
     map* pmTmp0=getMapFromMaps(pmsConf,"lenv","level");
     char* rUrl=serv->name;
     if(pmTmp0!=NULL && atoi(pmTmp0->value)>0){
@@ -1306,15 +1318,19 @@ extern "C" {
             if(i>=OAPIPExceptionLimits[iSCnt][0]){
               maps* pmsOpenApi=getMaps(pmsConf,"openapi");
               if(pmsOpenApi!=NULL){
-                pmExceptionUrl=getMapArray(pmsOpenApi->content,"exceptionsUrl",OAPIPExceptionLimits[iSCnt][1]);
+                map* pmExceptionPartUrl=getMapArray(pmsOpenApi->content,"exceptionsUrl",OAPIPExceptionLimits[iSCnt][1]);
+                if(pmExceptionPartUrl!=NULL)
+                  pmExceptionUrl=pmExceptionPartUrl;
               }
             }
           }
-          char* pcaTmp=(char*)malloc((strlen(pmExceptionUrl->value)+strlen(OAPIPExceptionCode[OAPIPCorrespondances[i][1]])+2)*sizeof(char));
-          sprintf(pcaTmp,"%s/%s",pmExceptionUrl->value,OAPIPExceptionCode[OAPIPCorrespondances[i][1]]);
-          json_object_object_add(pjoRes,"type",json_object_new_string(pcaTmp));
-          free(pcaTmp);
-          hasType=0;
+          if(pmExceptionUrl!=NULL){
+            char* pcaTmp=(char*)malloc((strlen(pmExceptionUrl->value)+strlen(OAPIPExceptionCode[OAPIPCorrespondances[i][1]])+2)*sizeof(char));
+            sprintf(pcaTmp,"%s/%s",pmExceptionUrl->value,OAPIPExceptionCode[OAPIPCorrespondances[i][1]]);
+            json_object_object_add(pjoRes,"type",json_object_new_string(pcaTmp));
+            free(pcaTmp);
+            hasType=0;
+          }
           break;
         }
       }
@@ -2400,33 +2416,55 @@ extern "C" {
     // Build the SQL Clause
     char* pcaClause=NULL;
     char* pcaClauseFinal=NULL;
+    char* pcaClauseMin=NULL;
+    char* pcaClauseMax=NULL;
+    char* pcaClauseType=NULL;
+    char* pcaClauseDate=NULL;
+    map* pmSchema=NULL;
     for(int k=0;k<2;k++){
       pmTmp=getMap(pmRequestInputs,statusSearchFields[k]);
       if(pmTmp!=NULL){
         char *pcSavePtr;
-        char *tmps = strtok_r(pmTmp->value, ",", &pcSavePtr);
+        char *pcTmp = strtok_r(pmTmp->value, ",", &pcSavePtr);
         int iCnt=0;
-        while (tmps != NULL){
-          for(int l=0;l<5;l++){
-            if(strcmp(tmps,oapipStatus[l])==0){
-              tmps=wpsStatus[l];
-              break;
+        while (pcTmp != NULL){
+          if(k>0){
+            int l=0;
+            for(;l<5;l++){
+              if(strcmp(pcTmp,oapipStatus[l])==0){
+                if(l<3)
+                  pcTmp=wpsStatus[l];
+                break;
+              }
+            }
+            if(l==5){
+              ZOO_DEBUG("Invalid parameter %s: %s", statusSearchFields[k], pcTmp);
+              goto invalid_filter;
+            }
+          }else{
+            if(isValidProcessId(pcTmp)==0){
+              ZOO_DEBUG("Invalid parameter %s: %s", statusSearchFields[k], pcTmp);
+              goto invalid_filter;
             }
           }
           maps* pmsLenv=getMaps(pmsConf,"lenv");
           if(pcaClause==NULL){
-            pcaClause=(char*)malloc((strlen(statusSearchFieldsReal[k])+strlen(tmps)+10)*sizeof(char));
-            sprintf(pcaClause," (%s=$q$%s$q$",statusSearchFieldsReal[k],tmps);
-            setMapArray(pmsLenv->content,"servicePidFilter",iCnt,tmps);
+            pcaClause=(char*)malloc((strlen(statusSearchFieldsReal[k])+strlen(pcTmp)+10)*sizeof(char));
+            sprintf(pcaClause," (%s=$q$%s$q$",statusSearchFieldsReal[k],pcTmp);
+            setMapArray(pmsLenv->content,"servicePidFilter",iCnt,pcTmp);
           }else{
             char* pcaTmp=zStrdup(pcaClause);
-            pcaClause=(char*)realloc(pcaClause,strlen(statusSearchFieldsReal[k])+strlen(tmps)+strlen(pcaTmp)+12);
-            sprintf(pcaClause,"%s OR %s=$q$%s$q$",pcaTmp,statusSearchFieldsReal[k],tmps);
-            setMapArray(pmsLenv->content,"servicePidFilter",iCnt,tmps);
+            pcaClause=(char*)realloc(pcaClause,strlen(statusSearchFieldsReal[k])+strlen(pcTmp)+strlen(pcaTmp)+12);
+            sprintf(pcaClause,"%s OR %s=$q$%s$q$",pcaTmp,statusSearchFieldsReal[k],pcTmp);
+            setMapArray(pmsLenv->content,"servicePidFilter",iCnt,pcTmp);
             free(pcaTmp);
           }
-          tmps = strtok_r (NULL, ",", &pcSavePtr);
+          pcTmp = strtok_r (NULL, ",", &pcSavePtr);
           iCnt++;
+        }
+        if(pcaClause==NULL){
+          ZOO_DEBUG("Empty value for parameter %s", statusSearchFields[k]);
+          goto invalid_filter;
         }
         char* pcaTmp=zStrdup(pcaClause);
         pcaClause=(char*)realloc(pcaClause,strlen(pcaTmp)+3);
@@ -2448,23 +2486,36 @@ extern "C" {
       }
     }
     // (min/max)Duration should be set '%s second'::interval
-    char* pcaClauseMin=NULL;
     pmTmp=getMap(pmRequestInputs,"minDuration");
     if(pmTmp!=NULL){
       setMapInMaps(pmsConf,"lenv","serviceMinDuration",pmTmp->value);
       char *pcSavePtr;
-      char *tmps = strtok_r(pmTmp->value, ",", &pcSavePtr);
-      while (tmps != NULL){
+      char *pcTmp = strtok_r(pmTmp->value, ",", &pcSavePtr);
+      while (pcTmp != NULL){
+        size_t iLen = strlen(pcTmp);
+        if(iLen>10){
+          ZOO_DEBUG("minDuration value too long: %s", pcTmp);
+          goto invalid_filter;
+        }
+        for(size_t i=0;i<iLen;i++)
+          if(pcTmp[i]<'0' || pcTmp[i]>'9'){
+            ZOO_DEBUG("minDuration contains non-digit character: %s", pcTmp);
+            goto invalid_filter;
+          }
         if(pcaClauseMin==NULL){
-          pcaClauseMin=(char*)malloc((strlen(tmps)+52)*sizeof(char));
-          sprintf(pcaClauseMin," ('%s second'::interval <= (end_time - creation_time)",tmps);
+          pcaClauseMin=(char*)malloc((strlen(pcTmp)+52)*sizeof(char));
+          sprintf(pcaClauseMin," ('%s second'::interval <= (end_time - creation_time)",pcTmp);
         }else{
           char* pcaTmp=zStrdup(pcaClauseMin);
-          pcaClauseMin=(char*)realloc(pcaClauseMin,strlen(tmps)+strlen(pcaTmp)+54);
-          sprintf(pcaClauseMin,"%s OR '%s second'::interval <= (end_time - creation_time)",pcaTmp,tmps);
+          pcaClauseMin=(char*)realloc(pcaClauseMin,strlen(pcTmp)+strlen(pcaTmp)+54);
+          sprintf(pcaClauseMin,"%s OR '%s second'::interval <= (end_time - creation_time)",pcaTmp,pcTmp);
           free(pcaTmp);
         }
-        tmps = strtok_r (NULL, ",", &pcSavePtr);
+        pcTmp = strtok_r (NULL, ",", &pcSavePtr);
+      }
+      if(pcaClauseMin==NULL){
+        ZOO_DEBUG("Empty value for parameter minDuration");
+        goto invalid_filter;
       }
       char* pcaTmp=zStrdup(pcaClauseMin);
       pcaClauseMin=(char*)realloc(pcaClauseMin,strlen(pcaTmp)+3);
@@ -2480,24 +2531,38 @@ extern "C" {
         sprintf(pcaClauseFinal,"%s",pcaClauseMin);
       }
       free(pcaClauseMin);
+      pcaClauseMin=NULL;
     }
-    char* pcaClauseMax=NULL;
     pmTmp=getMap(pmRequestInputs,"maxDuration");
     if(pmTmp!=NULL){
       setMapInMaps(pmsConf,"lenv","serviceMaxDuration",pmTmp->value);
       char *pcSavePtr;
-      char *tmps = strtok_r(pmTmp->value, ",", &pcSavePtr);
-      while (tmps != NULL){
+      char *pcTmp = strtok_r(pmTmp->value, ",", &pcSavePtr);
+      while (pcTmp != NULL){
+        size_t iLen = strlen(pcTmp);
+        if(iLen>10){
+          ZOO_DEBUG("maxDuration value too long: %s", pcTmp);
+          goto invalid_filter;
+        }
+        for(size_t i=0;i<iLen;i++)
+          if(pcTmp[i]<'0' || pcTmp[i]>'9'){
+            ZOO_DEBUG("maxDuration contains non-digit character: %s", pcTmp);
+            goto invalid_filter;
+          }
         if(pcaClauseMax==NULL){
-          pcaClauseMax=(char*)malloc((strlen(tmps)+52)*sizeof(char));
-          sprintf(pcaClauseMax," ('%s second'::interval >= (end_time - creation_time)",tmps);
+          pcaClauseMax=(char*)malloc((strlen(pcTmp)+52)*sizeof(char));
+          sprintf(pcaClauseMax," ('%s second'::interval >= (end_time - creation_time)",pcTmp);
         }else{
           char* pcaTmp=zStrdup(pcaClauseMax);
-          pcaClauseMax=(char*)realloc(pcaClauseMax,strlen(tmps)+strlen(pcaTmp)+54);
-          sprintf(pcaClauseMax,"%s OR '%s second'::interval >= (end_time - creation_time)",pcaTmp,tmps);
+          pcaClauseMax=(char*)realloc(pcaClauseMax,strlen(pcTmp)+strlen(pcaTmp)+54);
+          sprintf(pcaClauseMax,"%s OR '%s second'::interval >= (end_time - creation_time)",pcaTmp,pcTmp);
           free(pcaTmp);
         }
-        tmps = strtok_r (NULL, ",", &pcSavePtr);
+        pcTmp = strtok_r (NULL, ",", &pcSavePtr);
+      }
+      if(pcaClauseMax==NULL){
+        ZOO_DEBUG("Empty value for parameter maxDuration");
+        goto invalid_filter;
       }
       char* pcaTmp=zStrdup(pcaClauseMax);
       pcaClauseMax=(char*)realloc(pcaClauseMax,strlen(pcaTmp)+3);
@@ -2513,15 +2578,15 @@ extern "C" {
         sprintf(pcaClauseFinal,"%s",pcaClauseMax);
       }
       free(pcaClauseMax);
+      pcaClauseMax=NULL;
     }
-    char* pcaClauseType=NULL;
     pmTmp=getMap(pmRequestInputs,"type");
     if(pmTmp!=NULL){
       setMapInMaps(pmsConf,"lenv","serviceType",pmTmp->value);
       char *pcSavePtr;
       char *tmps = strtok_r(pmTmp->value, ",", &pcSavePtr);
       while (tmps != NULL){
-        if(strcmp(tmps,"process")==0)
+        if(strcmp(tmps,"process")==0 && pcaClauseType==NULL)
           pcaClauseType=zStrdup(tmps);
         tmps = strtok_r (NULL, ",", &pcSavePtr);
       }
@@ -2538,10 +2603,10 @@ extern "C" {
           sprintf(pcaClauseFinal,"itype='json'");
         }
         free(pcaClauseType);
+        pcaClauseType=NULL;
       }
     }
     // datetime parameter
-    char* pcaClauseDate=NULL;
     pmTmp=getMap(pmRequestInputs,"datetime");
     if(pmTmp!=NULL){
       if(strstr(pmTmp->value,"/")!=NULL){
@@ -2554,8 +2619,13 @@ extern "C" {
             char *tmps = strtok_r(tmps0, "/", &pcSavePtr);
             int iCnt=0;
             while (tmps != NULL){
+              if(!isValidDateTime(tmps)){
+                ZOO_DEBUG("Invalid datetime format: %s", tmps);
+                goto invalid_filter;
+              }
               if(iCnt==0 && tmps0[0]!='/'){
                 if(strlen(tmps)>2){
+                  free(pcaClauseDate);
                   pcaClauseDate=(char*)malloc((strlen(tmps)+30+1)*sizeof(char));
                   sprintf(pcaClauseDate,"creation_time>='%s'::timestamptz",tmps);
                 }
@@ -2584,7 +2654,12 @@ extern "C" {
         char *tmps0 = strtok_r(pmTmp->value, ",", &pcSavePtr0);
         int iCnt0=0;
         while(tmps0 != NULL){
+          if(!isValidDateTime(tmps0)){
+            ZOO_DEBUG("Invalid datetime format: %s", tmps0);
+            goto invalid_filter;
+          }
           if(iCnt0>0){
+            free(pcaClauseDate);
             pcaClauseDate=(char*)malloc((strlen(tmps0)+29+1)*sizeof(char));
             sprintf(pcaClauseDate,"creation_time='%s'::timestamptz",tmps0);
           }
@@ -2592,7 +2667,11 @@ extern "C" {
           tmps0 = strtok_r (NULL, ",", &pcSavePtr0);
         }
       }
-      if(pcaClauseFinal==NULL)
+      if(pcaClauseDate==NULL){
+        ZOO_DEBUG("No valid date-time clause found");
+        goto invalid_filter;
+      }
+      else if(pcaClauseFinal==NULL)
         pcaClauseFinal=zStrdup(pcaClauseDate);
       else{
         char* pcaTmp=zStrdup(pcaClauseFinal);
@@ -2603,6 +2682,7 @@ extern "C" {
         free(pcaTmp);
       }
       free(pcaClauseDate);
+      pcaClauseDate=NULL;
     }
     if(pcaClauseFinal==NULL){
       pcaClauseFinal=zStrdup("true");
@@ -2611,16 +2691,16 @@ extern "C" {
     }
     // Filter jobs list based on the potential user_id
     filterJobByUser(pmsConf,&pcaClauseFinal,pcaClauseDate);
-    map *schema=getMapFromMaps(pmsConf,"database","schema");
-    if(pcaClauseFinal!=NULL && schema!=NULL){
+    pmSchema=getMapFromMaps(pmsConf,"database","schema");
+    if(pcaClauseFinal!=NULL && pmSchema!=NULL){
       char* pcaTmp=(char*) malloc((strlen(pcaClauseFinal)+
-                                    strlen(schema->value)+
+                                    strlen(pmSchema->value)+
                                     98+1)
                                   *sizeof(char));
       sprintf(pcaTmp,
               "select replace(replace(array(select ''''||uuid||'''' "
               "from  %s.services where %s)::text,'{',''),'}','')",
-              schema->value,pcaClauseFinal);
+              pmSchema->value,pcaClauseFinal);
       free(pcaClauseFinal);
       char* tmp1=
 #ifdef RELY_ON_DB
@@ -2642,6 +2722,16 @@ extern "C" {
     }else{
       free(pcaClauseFinal);
     }
+    return printJobList(ppmsConf);
+
+  invalid_filter:
+    free(pcaClause);
+    free(pcaClauseFinal);
+    free(pcaClauseMin);
+    free(pcaClauseMax);
+    free(pcaClauseType);
+    free(pcaClauseDate);
+    setMapInMaps(pmsConf,"lenv","selectedJob","-1");
     return printJobList(ppmsConf);
   }
   
@@ -3165,7 +3255,8 @@ extern "C" {
       freeMaps(&pmsLogs);
       free(pmsLogs);
       pmsLogs=NULL;
-    }
+    }else
+      free(pmsLogs);
     free(pcaLogsPath);
   }
 
@@ -3376,8 +3467,8 @@ extern "C" {
       if(pcaTmp!=NULL && strcmp(pcaTmp,"-1")!=0){
         json_object_object_add(pjoRes,statusFields[iCounter],json_object_new_string(pcaTmp));
       }
-      if(pcaTmp!=NULL && strncmp(pcaTmp,"-1",2)==0)
-        free(pcaTmp);
+      //if(pcaTmp!=NULL && strncmp(pcaTmp,"-1",2)==0)
+      free(pcaTmp);
     }
 #else
     json_object_object_add(pjoRes,statusFields[0],json_object_new_string("process"));
@@ -3432,10 +3523,10 @@ extern "C" {
     int needResult=0;
     int isDismissed=0;
     const char *rstatus;
-    char *message;
+    char *message=(char*) "";
     // Create statusInfo JSON object
-    // cf. https://github.com/opengeospatial/wps-rest-binding/blob/master/core/
-    //     openapi/schemas/statusInfo.yaml
+    // cf. https://github.com/opengeospatial/ogcapi-processes
+    //     openapi/schemas/processes-core/statusInfo.yaml
     json_object* pjoRes=json_object_new_object();
     switch(status){
     case SERVICE_ACCEPTED:

@@ -33,6 +33,74 @@
 #include <dirent.h>
 #include <string.h>
 
+/**
+ * Compare a concrete path with a path template, segment by segment.
+ * A template segment written as {name} matches any non-empty segment,
+ * any other segment must be identical.
+ *
+ * @param pccTemplate the path template (ie. "processes/{processID}/execution")
+ * @param pccPath the actual path (ie. "processes/toto/execution")
+ * @return 1 if the path matches the template, 0 otherwise
+ */
+static int matchPathTemplate(const char* pccTemplate,const char* pccPath){
+  while(1){
+    size_t iTemplateLen=strcspn(pccTemplate,"/");
+    size_t iPathLen=strcspn(pccPath,"/");
+    if(iTemplateLen>2 && pccTemplate[0]=='{' && pccTemplate[iTemplateLen-1]=='}'){
+      if(iPathLen==0)
+        return 0;
+    }
+    else if(iTemplateLen!=iPathLen || strncmp(pccTemplate,pccPath,iTemplateLen)!=0)
+      return 0;
+    if(pccTemplate[iTemplateLen]==0 || pccPath[iPathLen]==0)
+      return (pccTemplate[iTemplateLen]==0 && pccPath[iPathLen]==0);
+    pccTemplate+=iTemplateLen+1;
+    pccPath+=iPathLen+1;
+  }
+}
+
+/**
+ * Get the OpenAPI path template matching the given path.
+ *
+ * @param pmsConf the configuration maps containing the OpenAPI paths
+ * @param pccPath the actual path to match
+ * @return the matching path template, or NULL if no match is found
+ */
+const char* getOpenApiPathTemplate(maps* pmsConf,const char* pccPath){
+  map* pmPaths=getMapFromMaps(pmsConf,"openapi","paths");
+  if(pmPaths==NULL || pccPath==NULL)
+    return NULL;
+  if(pccPath[0]=='/')
+    pccPath++;
+  if(pccPath[0]==0)
+    pccPath="root";
+  const char* pccTemplate=NULL;
+  int iExact=0;
+  char* pcaPaths=zStrdup(pmPaths->value);
+  char* pcSavePtr;
+  char* pcToken=strtok_r(pcaPaths,",",&pcSavePtr);
+  while(pcToken!=NULL && pccTemplate==NULL){
+    if(pcToken[0]=='/')
+      pcToken++;
+    if(strchr(pcToken,'{')!=NULL){
+      if(matchPathTemplate(pcToken,pccPath)){
+        maps* pmsSection=getMaps(pmsConf,pcToken);
+        if(pmsSection!=NULL)
+          pccTemplate=pmsSection->name;
+      }
+    }
+    else if(strcmp(pcToken,pccPath)==0)
+      iExact=1;
+    pcToken=strtok_r(NULL,",",&pcSavePtr);
+  }
+  free(pcaPaths);
+  if(pccTemplate==NULL && iExact==1){
+    maps* pmsSection=getMaps(pmsConf,pccPath);
+    if(pmsSection!=NULL)
+      pccTemplate=pmsSection->name;
+  }
+  return pccTemplate;
+}
 
 /**
  * Apply XPath Expression on XML document.

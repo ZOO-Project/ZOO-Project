@@ -1108,7 +1108,8 @@ void runGetStatus(maps** ppmsConf,char* pid,char* req){
           setMapInMaps(pmsConf,"lenv","Message",tmpStr0);
           free(tmpStr0);
           free(tmpStr1);
-        }
+        }else
+          free(tmpStr);
       }
     }
     free(sid);

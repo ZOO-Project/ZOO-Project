@@ -97,6 +97,7 @@ extern "C" {
   int parseInputHttpRequests(maps*,maps*, HINTERNET*);
   char *extractMimeParam(const char *contentType, const char *paramName);
   int handleCwlMultipartDeploy(maps*, const char*, size_t, const char*, const char*);
+  const char* getOpenApiPathTemplate(maps*,const char*);
 
 #ifdef __cplusplus
 }

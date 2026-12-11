@@ -1,4 +1,11 @@
 Version 2.1.1-dev
+  * Fix reported security vulnerability GHSA-6qcq-4gwx-472q relative
+  to jobs filtering capability.
+  * Add support for the OPTIONS method as defined in the OGC API 
+  - Common - Part 5 current draft. Allow-Post / Allow-Put are also
+  prividing the list of supported mediatype for the request body.
+  * Add support for ETag and Last-modified response header in DRU,
+  as defined in the OGC API - Common - Part 5 current draft.
   * Fix security vulnerability GHSA-26f8-55c3-vrmc, GHSA-c93j-j5cw-8frc
   * Add support for deployment of multipart/related CWL, if the openapi's
   support_multiparl parameter is set to true in the main configuration.

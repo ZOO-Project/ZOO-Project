@@ -44,7 +44,8 @@
 #include "service_internal_hpc.h"
 #endif
 #define META_SERVICES_LIST_ALL \
-  "select id,identifier,title,abstract,version,service_type,service_provider,conf_id,mutable,user_id"\
+  "select id,identifier,title,abstract,version,service_type,service_provider,conf_id,mutable,user_id,"\
+  "to_char(updated_at AT TIME ZONE 'UTC','Dy, DD Mon YYYY HH24:MI:SS \"GMT\"') as updated_at,revision"\
   " from ows_process"
 #define META_SERVICES_LIST_ALL_LENGTH strlen(META_SERVICES_LIST_ALL)
 
@@ -597,6 +598,8 @@ service* extractServiceFromDb(maps* conf,const char* serviceName,int minimal){
       addToMap(s->content,"confId",poFeature->GetFieldAsString( 7 ));
       addToMap(s->content,"mutable",poFeature->GetFieldAsString( 8 ));
       addToMap(s->content,"user_id",poFeature->GetFieldAsString( 9 ));
+      addToMap(s->content,"updated_at",poFeature->GetFieldAsString( 10 ));
+      addToMap(s->content,"revision",poFeature->GetFieldAsString( 11 ));
       addToMap(s->content,"fromDb","true");
       // Fetch Keywords
       fillKeywords(iDbId,conf,&s->content,poFeature->GetFieldAsString( 0 ));
