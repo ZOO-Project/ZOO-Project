@@ -163,7 +163,7 @@ int appendMapsToMaps (maps** ppmsConf, maps* pmsOutput, maps* pmsInput, elements
       map* pmLength=getMapFromMaps(pmsOutput,pmsInput->name,"length");
       if (pmLength!=NULL && atoi(pmLength->value)>atoi(pmTest->value)){
         char emsg[1024];
-        sprintf (emsg,
+        snprintf (emsg,1024,
               _("The maximum allowed occurrences for <%s> (%i) was exceeded."),
               pmsInput->name, atoi (pmTest->value));
         errorException (ppmsConf, emsg, "InternalError", NULL);
@@ -179,9 +179,8 @@ int appendMapsToMaps (maps** ppmsConf, maps* pmsOutput, maps* pmsInput, elements
         if (addMapsArrayToMaps (&pmsOutput, pmsInput, pmTmp->name) < 0){
           char emsg[1024];
           map *tmpMap = getMap (pmsInput->content, "length");
-          sprintf (emsg,
-               _
-               ("ZOO-Kernel was unable to load your data for %s position %s."),
+          snprintf (emsg, 1024,
+               _("ZOO-Kernel was unable to load your data for %s position %s."),
                pmsInput->name, tmpMap->value);
           errorException (ppmsConf, emsg, "InternalError", NULL);
           return -1;
@@ -189,9 +188,8 @@ int appendMapsToMaps (maps** ppmsConf, maps* pmsOutput, maps* pmsInput, elements
       }
       else {
         char emsg[1024];
-        sprintf (emsg,
-              _
-              ("The maximum allowed occurrences for <%s> is one."),
+        snprintf (emsg,1024,
+              _("The maximum allowed occurrences for <%s> is one."),
               pmsInput->name);
         errorException (ppmsConf, emsg, "InternalError", NULL);
         return -1;
@@ -254,6 +252,37 @@ void ensureDecodedBase64(maps **ppmsInput){
 }
 
 /**
+ * Count the tokens that strtok() will return when splitting a string on a
+ * single separator character. The result is an upper bound (empty tokens
+ * are skipped by strtok()), suitable to size the array storing the tokens.
+ *
+ * @param pccValue the string to split (not modified)
+ * @param cSeparator the separator character
+ * @return the maximum number of tokens
+ */
+static int countKvpTokens(const char* pccValue,char cSeparator){
+  int iCount = 1;
+  for (const char* pccCursor = pccValue; *pccCursor != 0; pccCursor++)
+    if (*pccCursor == cSeparator)
+      iCount++;
+  return iCount;
+}
+
+/**
+ * Free the remaining tokens of an array filled by kvpParseInputs or
+ * kvpParseOutputs, then the array itself.
+ *
+ * @param papcTokens the array of allocated tokens
+ * @param iFrom the index of the first token not yet freed
+ * @param iTo the number of tokens stored in the array
+ */
+static void freeKvpTokens(char** papcTokens,int iFrom,int iTo){
+  for (int iCnt = iFrom; iCnt < iTo; iCnt++)
+    free (papcTokens[iCnt]);
+  free (papcTokens);
+}
+
+/**
  * Parse inputs provided as KVP and store them in a maps.
  *
  * @param pmsConf the conf maps containing the main.cfg settings
@@ -278,16 +307,17 @@ int kvpParseInputs(maps** pmsConf,service* s,map *request_inputs,maps** request_
     int j = 0;
 
     // Put each DataInputs into the inputs_as_text array
+    int iInputsMax = countKvpTokens (cursor_input, ';');
     char *pToken;
     pToken = strtok (cursor_input, ";");
-    char **inputs_as_text = (char **) malloc (100 * sizeof (char *));
+    char **inputs_as_text = (char **) malloc (iInputsMax * sizeof (char *));
     if (inputs_as_text == NULL){
       free(cursor_input);
       return errorException (pmsConf, _("Unable to allocate memory"),
             "InternalError", NULL);
     }
     int i = 0;
-    while (pToken != NULL){
+    while (pToken != NULL && i < iInputsMax){
       inputs_as_text[i] =
         (char *) malloc ((strlen (pToken) + 1) * sizeof (char));
       if (inputs_as_text[i] == NULL)
@@ -310,16 +340,18 @@ int kvpParseInputs(maps** pmsConf,service* s,map *request_inputs,maps** request_
         ssize_t sLength = strlen (tmpc);
         char *tmpv = strstr (tmpc, "=");
         char tmpn[256];
-        memset (tmpn, 0, 256);
-        if (tmpv != NULL){
-          strncpy (tmpn, tmpc,
-            (sLength - strlen (tmpv)) * sizeof (char));
-          tmpn[sLength - strlen (tmpv)] = 0;
+        size_t iNameLength = (tmpv != NULL) ?
+        (size_t) sLength - strlen (tmpv) : (size_t) sLength;
+        if (iNameLength >= sizeof (tmpn)){
+          freeKvpTokens (inputs_as_text, j + 1, i);
+          free(cursor_input);
+          free(tmp);
+          return errorException (pmsConf,
+              _("The input identifier provided in DataInputs is too long."),
+              "InvalidParameterValue", "DataInputs");
         }
-        else{
-          strncpy (tmpn, tmpc, (sLength+1) * sizeof (char));
-          tmpn[strlen (tmpc)] = 0;
-        }
+        memcpy (tmpn, tmpc, iNameLength);
+        tmpn[iNameLength] = 0;
         if (tmpmaps == NULL){
           tmpmaps = createMaps(tmpn);
           if (tmpmaps == NULL){
@@ -344,14 +376,33 @@ int kvpParseInputs(maps** pmsConf,service* s,map *request_inputs,maps** request_
           char tmpn1[1024];
           memset (tmpn1, 0, 1024);
           if (tmpv1 != NULL){
-            strncpy (tmpn1, tmpc, sLength1 - strlen (tmpv1));
-            tmpn1[sLength1 - strlen (tmpv1)] = 0;
+            size_t iAttrLength = (size_t) sLength1 - strlen (tmpv1);
+            if (iAttrLength >= sizeof (tmpn1)){
+              freeKvpTokens (inputs_as_text, j + 1, i);
+              free(cursor_input);
+              free(tmp);
+              freeMaps(&tmpmaps);
+              free(tmpmaps);
+              return errorException (pmsConf,
+                  _("An attribute name provided in DataInputs is too long."),
+                  "InvalidParameterValue", "DataInputs");
+            }
+            memcpy (tmpn1, tmpc, iAttrLength);
+            tmpn1[iAttrLength] = 0;
             if(strstr(tmpn1,"cache_file")==NULL)
               addToMap (tmpmaps->content, tmpn1, tmpv1 + 1);
           }
           else{
-            strncpy (tmpn1, tmpc, sLength1+1);
-            tmpn1[sLength1] = 0;
+            if (tmpv == NULL){
+              freeKvpTokens (inputs_as_text, j + 1, i);
+              free(cursor_input);
+              free(tmp);
+              freeMaps(&tmpmaps);
+              free(tmpmaps);
+              return errorException (pmsConf,
+                  _("Unable to parse the DataInputs parameter."),
+                  "InvalidParameterValue", "DataInputs");
+            }
             map *lmap = getLastMap (tmpmaps->content);
             char *tmpValue =
               (char *) malloc ((strlen (tmpv) + strlen (tmpc) + 1) *
@@ -377,15 +428,15 @@ int kvpParseInputs(maps** pmsConf,service* s,map *request_inputs,maps** request_
                 (strncasecmp (tmpx2, "file://", 7) == 0 && !bIsAllowedPath)){
               char emsg[1024];
               if(strncasecmp (tmpx2, "file://", 7) == 0 && !bIsAllowedPath){
-                sprintf (emsg,
+                snprintf (emsg,1024,
                   _("Access to the provided file URL is not allowed %s"),
                   tmpv1 + 1);
               }else{
-                sprintf (emsg,
+                snprintf (emsg,1024,
                   _("Unable to find a valid protocol to download the remote file %s"),
                   tmpv1 + 1);
               }
-              free (inputs_as_text);
+              freeKvpTokens(inputs_as_text, j + 1, i);
               free(cursor_input);
               free(tmp);
               free(tmpx2);
@@ -438,7 +489,7 @@ int kvpParseInputs(maps** pmsConf,service* s,map *request_inputs,maps** request_
         free (tmp);
       }
     }
-    free (inputs_as_text);
+    freeKvpTokens (inputs_as_text, j + 1, i);
     free(cursor_input);
   }
   return 1;
@@ -468,15 +519,16 @@ int kvpParseOutputs(maps** pmsConf,map *request_inputs,maps** request_output){
       */
     char *pToken;
     maps *tmp_output = NULL;
+    int iOutputsMax = countKvpTokens (cursor_output, ';');
     pToken = strtok (cursor_output, ";");
-    char **outputs_as_text = (char **) malloc (128 * sizeof (char *));
+    char **outputs_as_text = (char **) malloc (iOutputsMax * sizeof (char *));
     if (outputs_as_text == NULL){
       free(cursor_output);
       return errorException (pmsConf, _("Unable to allocate memory"),
           "InternalError", NULL);
     }
     int i = 0;
-    while (pToken != NULL){
+    while (pToken != NULL && i < iOutputsMax){
       // knut : rewrite above fragment to enable parsing of mimetype;subtype strings in key-value pairs:
       char* _token = zStrdup(pToken); 
       pToken = strtok (NULL, ";");
@@ -513,21 +565,25 @@ int kvpParseOutputs(maps** pmsConf,map *request_inputs,maps** request_output){
         }
         else{
           char *tmpv = strstr (tmpc, "=");
-          char tmpn[256];
-          memset (tmpn, 0, 256);
-          ssize_t sLength = strlen (tmpc);
-          if(sLength==0){
-            strncpy (tmpn, tmpc,
-                    (sLength -
-                    strlen (tmpv)+1) * sizeof (char));
-            tmpn[sLength - strlen (tmpv)] = 0;
+          if (tmpv != NULL){
+            char tmpn[256];
+            size_t iAttrLength = strlen (tmpc) - strlen (tmpv);
+            if (iAttrLength >= sizeof (tmpn)){
+              freeKvpTokens (outputs_as_text, j + 1, i);
+              free(cursor_output);
+              free(tmp);
+              freeMaps(&tmp_output);
+              free(tmp_output);
+              return errorException (pmsConf,
+                  _("An attribute name provided for an output is too long."),
+                  "InvalidParameterValue", r_inputs->name);
+            }
+            memcpy (tmpn, tmpc, iAttrLength);
+            tmpn[iAttrLength] = 0;
             if (tmp_output->content == NULL)
-                {
-                tmp_output->content = createMap (tmpn, tmpv + 1);
-                tmp_output->content->next = NULL;
-                }
+              tmp_output->content = createMap (tmpn, tmpv + 1);
             else
-                addToMap (tmp_output->content, tmpn, tmpv + 1);
+              addToMap (tmp_output->content, tmpn, tmpv + 1);
           }
         }
         k++;
@@ -641,9 +697,17 @@ int xmlParseInputs(maps** pmsConf,service* s,maps** request_output,xmlDocPtr doc
         }
         // InputDataFormChoice (Reference or Data ?) / 2.0.0 DataInputType / Input 
         if (xmlStrcasecmp (cur2->name, BAD_CAST "Input") == 0){
-          char *xpathExpr=(char*)malloc(61+strlen(tmpmaps->name));
-          sprintf(xpathExpr,"/*/*[local-name()='Input' and @id='%s']/*[local-name()='Input']",tmpmaps->name);
+          defineMissingIdentifier(pmsConf,&tmpmaps);
+          const char* pccXPathFormat="/*/*[local-name()='Input' and @id='%s']/*[local-name()='Input']";
+          size_t iXPathLength=strlen(pccXPathFormat)+strlen(tmpmaps->name)+1;
+          char *xpathExpr=(char*)malloc(iXPathLength);
+          if(xpathExpr==NULL)
+            return errorException (pmsConf,
+                      _("Unable to allocate memory"),
+                      "InternalError", NULL);
+          snprintf(xpathExpr,iXPathLength,pccXPathFormat,tmpmaps->name);
           xmlXPathObjectPtr tmpsptr = extractFromDoc (doc, xpathExpr);
+          free(xpathExpr);
           xmlNodeSet *tmps = tmpsptr->nodesetval;
           if(tmps!=NULL){
             maps* request_output1=NULL;
@@ -764,6 +828,13 @@ int xmlParseInputs(maps** pmsConf,service* s,maps** request_output,xmlDocPtr doc
                   xmlFree (val);
                 }
                 if (has != NULL){
+                  if (QUEUE_FULL(hInternet)){
+                    free (has);
+                    return errorException (pmsConf,
+                                          _("Unable to add a request in the queue."),
+                                          "InternalError",
+                                          NULL);
+                  }
                   hInternet->ihandle[hInternet->nb].header = NULL;
                   hInternet->ihandle[hInternet->nb].header =
                     curl_slist_append (hInternet->ihandle
@@ -810,7 +881,14 @@ int xmlParseInputs(maps** pmsConf,service* s,maps** request_output,xmlDocPtr doc
                         getMap (tmpmaps->content, "Reference");
                       addToMap (tmpmaps->content, "Body", tmp);
                       if (btmp != NULL){
-                        addRequestToQueue(pmsConf,hInternet,(char *) btmp->value,false);
+                        if (addRequestToQueue(pmsConf,hInternet,(char *) btmp->value,false) < 0){
+                          xmlFree (btmps);
+                          free (tmp);
+                          return errorException (pmsConf,
+                                                _("Unable to add a request in the queue."),
+                                                "InternalError",
+                                                NULL);
+                        }
                         InternetOpenUrl (hInternet,
                                 btmp->value,
                                 tmp,
@@ -884,7 +962,14 @@ int xmlParseInputs(maps** pmsConf,service* s,maps** request_output,xmlDocPtr doc
                 map *btmp =
                   getMap (tmpmaps->content, "href");
                 if (btmp != NULL){
-                  addRequestToQueue(pmsConf,hInternet,(char *) btmp->value,false);
+                  if (addRequestToQueue(pmsConf,hInternet,(char *) btmp->value,false) < 0){
+                    free (tmp);
+                    xmlFree (val);
+                    return errorException (pmsConf,
+                                          _("Unable to add a request in the queue."),
+                                          "InternalError",
+                                          NULL);
+                  }
 
                   res =
                     InternetOpenUrl (hInternet,
@@ -1842,8 +1927,7 @@ int validateRequest(maps** pmsConf,service* s,map* original_request, maps** requ
                       else
                         break;
                     }
-                  fileNameOnServer=(char*)malloc((strlen(name) - t - 1 )*sizeof(char));
-                  strcpy (fileNameOnServer, name + t + 1);
+                  fileNameOnServer=zStrdup(name + t + 1);
 
                   storageNameOnServer=(char*)malloc((strlen(path->value) + strlen(fileNameOnServer) + 2)*sizeof(char));
                   sprintf (storageNameOnServer, "%s/%s", path->value,
@@ -2072,6 +2156,10 @@ int parseInputHttpRequests(maps* conf,maps* inputs, HINTERNET* hInternet){
     sprintf(pcaHeaders,"rb_headers_%d",iCnt);
     map* pmTmp=getMapFromMaps(conf,"lenv",pcaHeaders);
     int iHeaderCnt=0;
+    if(pmTmp!=NULL && (iCnt>=MAX_REQ-1 || QUEUE_FULL(hInternet))){
+      free(pcaHeaders);
+      return -1;
+    }
     while(pmTmp!=NULL){
       char* pcaTmpValue=zStrdup(pmTmp->value);
       hInternet->ihandle[iCnt].header =
@@ -2083,6 +2171,7 @@ int parseInputHttpRequests(maps* conf,maps* inputs, HINTERNET* hInternet){
       sprintf(pcaHeaders,"rb_headers_%d_%d",iCnt,iHeaderCnt);
       pmTmp=getMapFromMaps(conf,"lenv",pcaHeaders);
     }
+    free(pcaHeaders);
     if(len!=NULL)
       iLen=atoi(len->value);
     for(int i=0;i<iLen;i++){
@@ -2090,6 +2179,8 @@ int parseInputHttpRequests(maps* conf,maps* inputs, HINTERNET* hInternet){
       if(pmHref==NULL)
         pmHref=getMapArray(curs->content,"xlink:href",i);
       if(pmHref!=NULL){
+        if(iCnt>=MAX_REQ-1 || QUEUE_FULL(hInternet))
+          return -1;
         map* body=getMapArray(curs->content,"Body",i);
         if(body!=NULL){
           const char* apccTmp[2]={
@@ -2104,7 +2195,8 @@ int parseInputHttpRequests(maps* conf,maps* inputs, HINTERNET* hInternet){
                 curl_slist_append (hInternet->ihandle[iCnt].header,pmHeaders->value);
             }
           }
-          addRequestToQueue(&conf,hInternet,(char *) pmHref->value,false);
+          if(addRequestToQueue(&conf,hInternet,(char *) pmHref->value,false)<0)
+            return -1;
           InternetOpenUrl (hInternet,
                             pmHref->value,
                             body->value,
@@ -2113,7 +2205,8 @@ int parseInputHttpRequests(maps* conf,maps* inputs, HINTERNET* hInternet){
                             0,
                             conf);
         }else{
-          addRequestToQueue(&conf,hInternet,(char *) pmHref->value,true);
+          if(addRequestToQueue(&conf,hInternet,(char *) pmHref->value,true)<0)
+            return -1;
         }
         char* pcaTmp=(char *)malloc(12*sizeof(char));
         sprintf(pcaTmp,"%d",iCnt+1);

@@ -32,6 +32,8 @@
 #include "fcgi_config.h" 
 #include "fcgi_stdio.h"
 #include <sys/wait.h>
+#include <errno.h>
+#include <string.h>
 #include <sys/types.h>
 #include <unistd.h>
 #include "service_internal.h"
@@ -77,21 +79,21 @@ int cgiInit(){
  */
 int cgiMain(){
 
-  int debug_flag = 0;
-  int background_flag = 0;
-  char *file_value = cgiQueryString;
-  int index;
-  int c;
+  int iDebugFlag = 0;
+  int iBackgroundFlag = 0;
+  char *pcFileValue = cgiQueryString;
+  int iIndex;
+  int iC;
   opterr = 0;
   
-  maps *conf=NULL;
-  conf = (maps *) malloc (MAPS_SIZE);
-  conf->content = NULL;
-  conf->child = NULL;
-  conf->next = NULL;
-  int ret = conf_read (file_value, conf);
-  if ( ret == 2){
-    ZOO_ERROR(_("Unable to load the %s file.\n"),file_value);
+  maps *pmsaConf=NULL;
+  pmsaConf = (maps *) malloc (MAPS_SIZE);
+  pmsaConf->content = NULL;
+  pmsaConf->child = NULL;
+  pmsaConf->next = NULL;
+  int iRet = conf_read (pcFileValue, pmsaConf);
+  if ( iRet == 2){
+    ZOO_ERROR(_("Unable to load the %s file.\n"),pcFileValue);
     return 1;
   }
 
@@ -105,32 +107,32 @@ int cgiMain(){
 #else
   sprintf(ntmp,"%s",ETC_DIR);
 #endif
-  char conf_file1[10240];
-  snprintf (conf_file1, 10240, "%s/oas.cfg", ntmp);
-  maps *oapi = (maps *) malloc (MAPS_SIZE);
-  oapi->content = NULL;
-  oapi->child = NULL;
-  oapi->next = NULL;
-  ret = conf_read (conf_file1, oapi);
-  if ( ret == 2){
-    ZOO_ERROR(_("Unable to load the %s file.\n"),file_value);
+  char acConfFile1[10240];
+  snprintf (acConfFile1, 10240, "%s/oas.cfg", ntmp);
+  maps *pmsaOapi = (maps *) malloc (MAPS_SIZE);
+  pmsaOapi->content = NULL;
+  pmsaOapi->child = NULL;
+  pmsaOapi->next = NULL;
+  iRet = conf_read (acConfFile1, pmsaOapi);
+  if ( iRet == 2){
+    ZOO_ERROR(_("Unable to load the %s file.\n"),acConfFile1);
     return 1;
   }
-  addMapsToMaps(&conf,oapi);
-  freeMaps(&oapi);
-  free(oapi);
+  addMapsToMaps(&pmsaConf,pmsaOapi);
+  freeMaps(&pmsaOapi);
+  free(pmsaOapi);
   //dumpMaps(conf);
   
-  int async_worker;
-  map *m_async_worker = getMapFromMaps (conf, "server", "async_worker");  
-  if (m_async_worker == NULL){
+  int iAsyncWorker;
+  map *pmAsyncWorker = getMapFromMaps (pmsaConf, "server", "async_worker");  
+  if (pmAsyncWorker == NULL){
     ZOO_ERROR("Configuration error: async_worker not found");
     return 2;
   }
   else {
-    async_worker = atoi(m_async_worker->value);
-    //freeMap(&m_async_worker);
-    if (async_worker == 0){
+    iAsyncWorker = atoi(pmAsyncWorker->value);
+    //freeMap(&pmAsyncWorker);
+    if (iAsyncWorker == 0){
       ZOO_ERROR("Configuration error: async_worker");
       return 2;
     }
@@ -140,20 +142,25 @@ int cgiMain(){
   if(pcDebugLevel!=NULL){
     setMinZooLogLevel(pcDebugLevel);
   }
-  init_amqp(conf);
+  init_amqp(pmsaConf);
  
-  int fork_status = fork();
-  if (fork_status == 0){
+  int iForkStatus = fork();
+  if (iForkStatus == 0){
     //child
-    int master_async= getpid();
+    int iMasterAsync = getpid();
     int i;
     int count_request = 0;
   
-    for (i = 0; i< async_worker; i++){
-      fork_status = fork();
-      if (fork_status == 0){
+    for (i = 0; i< iAsyncWorker; i++){
+      iForkStatus = fork();
+      if (iForkStatus == 0){
         ZOO_SUCCESS("Child async worker started");
         break;
+      }
+      if(iForkStatus<0){
+        ZOO_ERROR("Unable to fork async worker %d: %s",i,strerror(errno));
+        zSleep(1);
+        i--;
       }
     }
     
@@ -175,7 +182,7 @@ int cgiMain(){
 
     while(1){
       /* Asynchronous mode */
-      if( master_async != getpid()){
+      if( iMasterAsync != getpid()){
       reinit:
         /* Handle every request from the queue */
         bind_amqp();
@@ -205,7 +212,7 @@ int cgiMain(){
 
           free(msg);
 
-          runAsyncRequest(&conf,&pmLenv,&pmReq,msg_obj);
+          runAsyncRequest(&pmsaConf,&pmLenv,&pmReq,msg_obj);
 
           if(pmLenv!=NULL){
             freeMap(&pmLenv);
@@ -215,8 +222,8 @@ int cgiMain(){
             freeMap(&pmReq);
             free(pmReq);
           }
-          freeMaps(&conf);
-          free(conf);
+          freeMaps(&pmsaConf);
+          free(pmsaConf);
           close_amqp();
           // json_object_put(req_jobj);
           // json_object_put(lenv_jobj);
@@ -227,18 +234,32 @@ int cgiMain(){
       }
       else {
         ZOO_TRACE("Master async wait for async worker");
-        wait(0);
-        int pid=fork();
-        if(pid==0){
+        int iStatus;
+        pid_t iDead = wait(&iStatus);
+        if(iDead<0){
+          if(errno==EINTR)
+            continue;
+          if(errno!=ECHILD){
+            ZOO_ERROR("Unexpected error while waiting for child process: %s", strerror(errno));
+            zSleep(1);
+            continue;
+          }
+        }
+        else if(WIFSIGNALED(iStatus))
+          ZOO_ERROR("Async worker %d killed by signal %d",(int)iDead,WTERMSIG(iStatus));
+        iForkStatus=fork();
+        if(iForkStatus==0){
           ZOO_TRACE("Master async fork new async worker, reinit");
           goto reinit;
         }
-        else
-          wait(0);
+        if(iForkStatus<0){
+          ZOO_ERROR("Failed to fork new async worker: %s", strerror(errno));
+          zSleep(1);
+        }
+        continue;
       }
       zSleep(1);
     }
-    
   }
   else
     wait(0);

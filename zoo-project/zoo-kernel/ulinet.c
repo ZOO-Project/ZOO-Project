@@ -485,10 +485,11 @@ void InternetCloseHandle(HINTERNET* handle0){
  * @return the updated HINTERNET 
  */
 HINTERNET InternetOpenUrl(HINTERNET* hInternet,LPCTSTR lpszUrl,LPCTSTR lpszHeaders,size_t dwHeadersLength,size_t dwFlags,size_t dwContext,const maps* conf){
-
   //char filename[255];
   char* pcaFilename;
   int ldwFlags=INTERNET_FLAG_NEED_FILE;
+  if(QUEUE_FULL(hInternet))
+    return *hInternet;
   map* memUse=getMapFromMaps((maps*) conf,"main","memory"); // knut: addad cast to maps*
   hInternet->ihandle[hInternet->nb].handle=curl_easy_init( );
   hInternet->ihandle[hInternet->nb].hasCacheFile=0;

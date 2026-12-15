@@ -700,8 +700,11 @@ bool isAllowedPath(maps* pmsConf,const char* pccPath){
  *
  * @param m the maps containing the settings of the main.cfg file
  * @param url the url to add to the queue
+ * @return 0 on success, -1 when the queue is full
  */
-void addRequestToQueue(maps** ppmsConf,HINTERNET* hInternet,const char* url,bool req){
+int addRequestToQueue(maps** ppmsConf,HINTERNET* hInternet,const char* url,bool req){
+  if(QUEUE_FULL(hInternet))
+    return -1;
   hInternet->waitingRequests[hInternet->nb]=zStrdup(url);
   if(req){
     InternetOpenUrl(hInternet,hInternet->waitingRequests[hInternet->nb],NULL,0,INTERNET_FLAG_NO_CACHE_WRITE,0,*ppmsConf);
@@ -716,6 +719,7 @@ void addRequestToQueue(maps** ppmsConf,HINTERNET* hInternet,const char* url,bool
   }else{
     setMapArray(oreq->content,"value",hInternet->nb,url);
   }
+  return 0;
 }
 
 /**
@@ -856,7 +860,8 @@ int loadRemoteFile(maps** ppmsConf,map** content,HINTERNET* hInternet,char *url)
     if(pmsRequests!=NULL){
       map* pmBody=getMapArray(pmsRequests->content,"body",hInternet->nb);
       if(pmBody!=NULL){
-        addRequestToQueue(ppmsConf,hInternet,url,false);
+        if(addRequestToQueue(ppmsConf,hInternet,url,false)<0)
+          return -1;
         const char* apccTmp[2]={
           "Headers",
           "Headers_extra"
@@ -873,10 +878,10 @@ int loadRemoteFile(maps** ppmsConf,map** content,HINTERNET* hInternet,char *url)
         }
         HINTERNET res = InternetOpenUrl(hInternet,url,pmBody->value,strlen(pmBody->value),INTERNET_FLAG_NO_CACHE_WRITE,0,*ppmsConf);
         addIntToMap (pmsRequests->content, "Order", hInternet->nb);
-      }else
-          addRequestToQueue(ppmsConf,hInternet,url,true);
-    }else
-      addRequestToQueue(ppmsConf,hInternet,url,true);
+      }else if(addRequestToQueue(ppmsConf,hInternet,url,true)<0)
+        return -1;
+    }else if(addRequestToQueue(ppmsConf,hInternet,url,true)<0)
+        return -1;
     if(pmsRequests!=NULL){
       if(iCurrentIndex==0)
         addIntToMap (pmsRequests->content, "Order", hInternet->nb);

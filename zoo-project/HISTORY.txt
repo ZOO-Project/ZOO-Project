@@ -1,4 +1,20 @@
 Version 2.1.1-dev
+  * DRU security_service.py: update auth_env instead of replacing it. Following
+  modifications in the ZOO-Project/charts (3428e65)
+  * Async worker supervision: retry and log when fork fails, log workers
+  killed by a signal and respawn one worker per exit without a blocking second
+  wait.
+  * Fix security vulnerability GHSA-pq24-rxh8-8mgr relative to out-of-bounds
+  writes from unauthenticated WPS KVP Execute requests in kvpParseInputs and
+  kvpParseOutputs. Size the inputs_as_text / outputs_as_text arrays from the
+  actual number of tokens instead of a fixed number of entries. Reject input
+  identifiers and attribute names longer than the local buffers. Reject
+  malformed DataInputs with no "=". Rewrite the attribute parsing in
+  kvpParseOutputs
+  * Fix vulnerability GHSA-h4j6-8r8h-rpfc relative to unbounded download queue,
+  add QUEUE_FULL and check it from InternetOpenUrl, addRequestToQueue,
+  xmlParseInputs and parseInputHttpRequests. addRequestToQueue now
+  returns an int (-1 when the queue is full).
   * Fix reported security vulnerability GHSA-6qcq-4gwx-472q relative
   to jobs filtering capability.
   * Add support for the OPTIONS method as defined in the OGC API 

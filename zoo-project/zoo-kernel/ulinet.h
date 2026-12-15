@@ -56,6 +56,11 @@
 
 #define MAX_REQ 50
 
+/**
+ * Check if the request queue is full
+ */
+#define QUEUE_FULL(h) ((h)->nb >= MAX_REQ - 1)
+
 #ifdef __cplusplus
 extern "C" {
 #endif

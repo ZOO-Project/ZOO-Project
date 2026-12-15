@@ -1362,7 +1362,11 @@ int loadHttpRequests(maps* conf,maps* inputs){
           pcaPreviousInputName=zStrdup(tmpInput->value);
           iArrayIndex=0;
         }
-        loadRemoteFile(&conf,&currentMaps->content,&hInternet,tmpUrl->value);
+        if(loadRemoteFile(&conf,&currentMaps->content,&hInternet,tmpUrl->value)<0){
+          free(pcaPreviousInputName);
+          InternetCloseHandle(&hInternet);
+          return -1;
+        }
         if(getMap(currentMaps->content,"length")!=NULL){
           if(iArrayIndex==0){
             addIntToMap(currentMaps->content,"Order",hInternet.nb);
@@ -4469,9 +4473,11 @@ int runRequest(map** inputs) {
               createLenvFile(pmsaConfig,r_inputs->value,usid->value);
 
               map* testMap=getMapFromMaps(pmsaConfig,"main","memory");
-              loadHttpRequests(pmsaConfig,request_input_real_format);
-
-              if(validateRequest(&pmsaConfig,s1,request_inputs, &request_input_real_format,&request_output_real_format,NULL)<0){
+              int iLoadHttpRequests=loadHttpRequests(pmsaConfig,request_input_real_format);
+              if(iLoadHttpRequests<0)
+                errorException(&pmsaConfig,_("Unable to add a request in the queue."),"InternalError",NULL);
+              if(iLoadHttpRequests<0 ||
+                 validateRequest(&pmsaConfig,s1,request_inputs, &request_input_real_format,&request_output_real_format,NULL)<0){
                         freeMaps(&pmsaConfig);
                         free(pmsaConfig);
                         freeMaps (&request_input_real_format);
@@ -4531,8 +4537,11 @@ int runRequest(map** inputs) {
             free(s1);
             return 1;
           }
-          loadHttpRequests(pmsaConfig,request_input_real_format);
-          if(validateRequest(&pmsaConfig,s1,request_inputs, &request_input_real_format,&request_output_real_format,NULL)<0){
+          int iLoadHttpRequests=loadHttpRequests(pmsaConfig,request_input_real_format);
+          if(iLoadHttpRequests<0)
+            errorException(&pmsaConfig,_("Unable to add a request in the queue."),"InternalError",NULL);
+          if(iLoadHttpRequests<0 ||
+             validateRequest(&pmsaConfig,s1,request_inputs, &request_input_real_format,&request_output_real_format,NULL)<0){
             freeMaps(&pmsaConfig);
             free(pmsaConfig);
             freeMaps (&request_input_real_format);
@@ -6252,7 +6261,7 @@ runAsyncRequest (maps** ppmsConf, map ** ppmLenv, map ** irequest_inputs,json_ob
             }
             else
               setMapInMaps(lconf,"main","extra_supported_codes","201");
-            parseInputHttpRequests(lconf,request_input_real_format,&hInternet);
+            int iHttpRequests = parseInputHttpRequests(lconf,request_input_real_format,&hInternet);
 
             fbkp1 =
               (char *)
@@ -6272,7 +6281,10 @@ runAsyncRequest (maps** ppmsConf, map ** ppmLenv, map ** irequest_inputs,json_ob
 #ifdef USE_CALLBACK
             invokeCallback(&lconf,request_input_real_format,NULL,1,0);
 #endif
-            if(validateRequest(&lconf,s1,request_inputs, &request_input_real_format,&request_output_real_format,&hInternet)<0){
+            if(iHttpRequests<0)
+              errorException(&lconf,_("Unable to add a request in the queue."),"InternalError",NULL);
+            if(iHttpRequests<0 ||
+               validateRequest(&lconf,s1,request_inputs, &request_input_real_format,&request_output_real_format,&hInternet)<0){
               freeService (&s1);
               free (s1);
               fflush (stdout);
