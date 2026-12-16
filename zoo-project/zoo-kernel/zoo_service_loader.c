@@ -263,6 +263,7 @@ int createXidFile(maps* pmsConf,char* pcPath,char* pcUsid,const char* pcExtensio
   if(pfFile!=NULL){
     fprintf(pfFile,"%s",pcValue);
     fflush(pfFile);
+    fclose(pfFile);
   }else
     return 1;
   return 0;
@@ -276,12 +277,19 @@ int createXidFile(maps* pmsConf,char* pcPath,char* pcUsid,const char* pcExtensio
  * @param pcPath the path to store the files
  */
 int createSPidFile(maps* pmsConf,char* pcPath){
-  char* pcaPid=(char*) malloc(100*sizeof(char));
+  char acNamespaceId[384];
+  getPidNamespaceId(acNamespaceId,sizeof(acNamespaceId));
+  char* pcaPid=(char*) malloc((strlen(acNamespaceId)+32)*sizeof(char));
   map *pmUsid=getMapFromMaps(pmsConf,"lenv","usid");
   map *pmOsid=getMapFromMaps(pmsConf,"lenv","osid");
-  sprintf(pcaPid,"%d",zGetpid());
-  if(createXidFile(pmsConf,pcPath,pmUsid->value,"sid",pmOsid->value)!=0)
+  if(acNamespaceId[0]!=0)
+    sprintf(pcaPid,"%d\n%s",zGetpid(),acNamespaceId);
+  else
+    sprintf(pcaPid,"%d",zGetpid());
+  if(createXidFile(pmsConf,pcPath,pmUsid->value,"sid",pmOsid->value)!=0){
+    free(pcaPid);
     return 1;
+  }
   if(createXidFile(pmsConf,pcPath,pmUsid->value,"pid",pcaPid)!=0){
     free(pcaPid);
     return 1;
@@ -302,8 +310,17 @@ int createLenvFile(maps* pmsConf,char* pcPath,char* pcUsid){
   char *pcaPath =
     (char *) malloc ((strlen (pcPath) + strlen (pcUsid) + 12) * sizeof (char));
   sprintf (pcaPath, "%s/%s_lenv.cfg", pcPath, pcUsid);
+  size_t iTmpPathLength=strlen(pcaPath)+32;
+  char *pcaTmpPath=(char *) malloc (iTmpPathLength * sizeof (char));
+  snprintf (pcaTmpPath, iTmpPathLength, "%s.%d.tmp", pcaPath, (int)zGetpid());
   maps* pmsLenv=getMaps(pmsConf,"lenv");
-  dumpMapsToFile(pmsLenv,pcaPath,1);
+  dumpMapsToFile(pmsLenv,pcaTmpPath,1);
+#ifdef WIN32
+  zUnlink(pcaPath);
+#endif
+  if(rename(pcaTmpPath,pcaPath)!=0)
+    zUnlink(pcaTmpPath);
+  free(pcaTmpPath);
   free(pcaPath);
   return 0;
 }
@@ -322,13 +339,17 @@ int dumpBackFinalFile(maps* pmsConf,char* pcFileName,char* pcFileName1)
     return -1;
 #ifndef RELY_ON_DB
   semid sCurrentId = getShmLockId (pmsConf, 1);
-  if (sCurrentId < 0)
+  if (sCurrentId < 0){
+    fclose(pfFileIn);
     return -1;
+  }
   lockShm (sCurrentId);
 #endif
   FILE *pfFileOut = fopen (pcFileName, "wb+");
-  if(pfFileOut==NULL)
+  if(pfFileOut==NULL){
+    fclose(pfFileIn);
     return -1;
+  }
   fseek (pfFileIn, 0, SEEK_END);
   long lLength = ftell (pfFileIn);
   fseek (pfFileIn, 0, SEEK_SET);
@@ -555,6 +576,7 @@ _recursReaddirF ( maps** ppmsConf, registry *prRegistry, void* pvDoc, void* pvNo
         free (tmp);
         if (res < 0)
           {
+            closedir(dirp);
             return res;
           }
       }
@@ -581,6 +603,8 @@ _recursReaddirF ( maps** ppmsConf, registry *prRegistry, void* pvDoc, void* pvNo
                     zDup2 (saved_stdout, fileno (stdout));
                     errorException (ppmsConf, _("Unable to allocate memory"),
                                     "InternalError", NULL);
+                    free(tmpsn);
+                    closedir(dirp);
                     return -1;
                   }
 #ifdef DEBUG
@@ -608,6 +632,7 @@ _recursReaddirF ( maps** ppmsConf, registry *prRegistry, void* pvDoc, void* pvNo
                     freeService (&s1);
                     free (s1);
                     free (tmpsn);
+                    closedir(dirp);
                     return -1;
                   }
 #ifdef DEBUG
@@ -822,10 +847,6 @@ int _fetchService(registry* zooRegistry,maps** pmsConf,service** spService, map*
 #ifdef USE_HPC_NESTEDOUTPUTS
     addNestedOutputs(spService);
 #endif
-    if(zooRegistry!=NULL){
-      freeRegistry(&zooRegistry);
-      free(zooRegistry);
-    }
   }else /* Not found in MetaDB */{
 #endif
     *spService = createService();
@@ -833,10 +854,6 @@ int _fetchService(registry* zooRegistry,maps** pmsConf,service** spService, map*
       {
         freeMaps (&m);
         free (m);
-        if(zooRegistry!=NULL){
-          freeRegistry(&zooRegistry);
-          free(zooRegistry);
-        }
         map* error=createMap("code","InternalError");
         if(pmExecutionType!=NULL && strncasecmp(pmExecutionType->value,"xml",3)==0){
             addToMap(error,"locator", "NULL");
@@ -862,10 +879,6 @@ int _fetchService(registry* zooRegistry,maps** pmsConf,service** spService, map*
 #ifdef USE_HPC_NESTEDOUTPUTS
       addNestedOutputs(spService);
 #endif
-    }
-    if(zooRegistry!=NULL){
-      freeRegistry(&zooRegistry);
-      free(zooRegistry);
     }
     fflush(stderr);
     fflush (stdout);
@@ -896,8 +909,10 @@ int _fetchService(registry* zooRegistry,maps** pmsConf,service** spService, map*
           funcError(&m,error);
 
           //errorException (&m, tmpMsg, "InvalidParameterValue", "identifier");
-          free (tmpMsg);
-          free (*spService);
+          free(tmpMsg);
+          freeService(spService);
+          free(*spService);
+          *spService = NULL;
           freeMap(&error);
           free(error);
           free(tmps1);
@@ -905,7 +920,9 @@ int _fetchService(registry* zooRegistry,maps** pmsConf,service** spService, map*
           //free (m);
           return 1;
         }
-        free (*spService);
+        freeService(spService);
+        free(*spService);
+        *spService = NULL;
         free(tmps1);
         return 1;
       }
@@ -993,9 +1010,13 @@ int _fetchServicesForDescription(registry* zooRegistry, maps** ppmsConf, char* r
             
         while (zcfg != NULL) {
           if (zcfg->value != NULL) {
-            service* svc = (service*) malloc(SERVICE_SIZE);
+            service* svc = createService();
             if (svc == NULL || readServiceFile(m, zcfg->value, &svc, zcfg->name) < 0) {
               // pass over silently
+              if (svc != NULL) {
+                freeService(&svc);
+                free(svc);
+              }
               zcfg = zcfg->next;
               continue;
             }
@@ -1011,14 +1032,15 @@ int _fetchServicesForDescription(registry* zooRegistry, maps** ppmsConf, char* r
           zcfg = zcfg->next;
         }
       }
-      if (int res =
-          _recursReaddirF (ppmsConf, zooRegistry, doc, n, conf_dir, NULL, saved_stdout, 0,
-                          func) < 0){
+      int iRes = _recursReaddirF (ppmsConf, zooRegistry, doc, n, conf_dir, NULL, saved_stdout, 0,
+                          func);
+      if (iRes < 0){
         fflush(stdout);
         fflush(stderr);
         zDup2 (saved_stdout, fileno (stdout));
         zClose(saved_stdout);
-        return res;
+        free (orig);
+        return 1;
       }
 #ifdef META_DB
       fetchServicesFromDb(zooRegistry,m,doc,n,func,0);
@@ -1061,10 +1083,15 @@ int _fetchServicesForDescription(registry* zooRegistry, maps** ppmsConf, char* r
                     close_sql(m,metadb_id-1);
 #endif
                     if(pmContinue!=NULL && strncasecmp(pmContinue->value,"false",5)==0)
-                      exitAndCleanUp(zooRegistry, &m,
+                      exitAndCleanUp(zooRegistry, ppmsConf,
                                      tmps,"InvalidParameterValue","identifier",
                                      orig,corig,
                                      funcError);
+                    if(s1!=NULL){
+                      freeService(&s1);
+                      free(s1);
+                      s1 = NULL;
+                    }
                     if(dirp!=NULL)
                       closedir (dirp);
                     free (orig);
@@ -1111,10 +1138,15 @@ int _fetchServicesForDescription(registry* zooRegistry, maps** ppmsConf, char* r
                   zDup2 (saved_stdout, fileno (stdout));
                   zClose(saved_stdout);
                   if(pmContinue!=NULL && strncasecmp(pmContinue->value,"false",5)==0)
-                    exitAndCleanUp(zooRegistry, &m,
+                    exitAndCleanUp(zooRegistry, ppmsConf,
                                    tmps,"InvalidParameterValue","identifier",
                                    orig,corig,
                                    funcError);
+                  if(s1!=NULL){
+                    freeService(&s1);
+                    free(s1);
+                    s1 = NULL;
+                  }
                   if(dirp!=NULL)
                     closedir (dirp);
                   free (orig);
@@ -1209,10 +1241,15 @@ int _fetchServicesForDescription(registry* zooRegistry, maps** ppmsConf, char* r
                             zDup2 (saved_stdout, fileno (stdout));
                             zClose(saved_stdout);
                             if(pmContinue!=NULL && strncasecmp(pmContinue->value,"false",5)==0)
-                              exitAndCleanUp(zooRegistry, &m,
+                              exitAndCleanUp(zooRegistry, ppmsConf,
                                              buff,"InternalError","NULL",
                                              orig,corig,
                                              funcError);
+                            if(s1!=NULL){
+                              freeService(&s1);
+                              free(s1);
+                              s1 = NULL;
+                            }
                             if(dirp!=NULL)
                               closedir (dirp);
                             free (orig);
@@ -1245,7 +1282,7 @@ int _fetchServicesForDescription(registry* zooRegistry, maps** ppmsConf, char* r
               zDup2 (saved_stdout, fileno (stdout));
               zClose(saved_stdout);
               if(pmContinue!=NULL && strncasecmp(pmContinue->value,"false",5)==0)
-                  exitAndCleanUp(zooRegistry, &m,
+                  exitAndCleanUp(zooRegistry, ppmsConf,
                                  buff,"InvalidParameterValue","Identifier",
                                  orig,corig,
                                  funcError);
@@ -1306,7 +1343,7 @@ int fetchServicesForDescription(registry* zooRegistry, maps** pmsConf, char* r_i
       setMapInMaps(m,"lenv","can_continue","false");
     res=_fetchServicesForDescription(zooRegistry, &m, r_inputs, func, doc,
                                          n, pcaConfDir, request_inputs, funcError);
-    if(res!=0 && strncmp(pcaConfDir,pcDir,strlen(pcDir))!=0){
+    if(res!=0 && m!=NULL && strncmp(pcaConfDir,pcDir,strlen(pcDir))!=0){
       setMapInMaps(m,"lenv","can_continue","false");
       res=_fetchServicesForDescription(zooRegistry, &m, r_inputs, func, doc,
                                        n, pcDir, request_inputs, funcError);
@@ -1317,6 +1354,7 @@ int fetchServicesForDescription(registry* zooRegistry, maps** pmsConf, char* r_i
                                      n, pcaConfDir, request_inputs, funcError);
   }
   free(pcaConfDir);
+  *pmsConf = m;
   return res;
 }
 
@@ -1709,7 +1747,7 @@ sig_handler (int sig)
 #ifdef DEBUG
   fprintf (stderr, "Not this time!\n");
 #endif
-  exit (0);
+  exit (128+sig);
 }
 
 #ifdef USE_JSON
@@ -1759,7 +1797,7 @@ void json_sig_handler (int sig){
 #ifdef DEBUG
   fprintf (stderr, "Not this time!\n");
 #endif
-  exit (0);
+  exit (128+sig);
 }
   
 #endif
@@ -1826,6 +1864,8 @@ loadServiceAndRun (maps ** myMap, service * s1, map * request_inputs,
   }else{
     if(zGetCwd(ntmp,1024)==NULL){
       ZOO_DEBUG(_("Unable to get the current working directory"));
+      if(serviceNamespacePath!=NULL)
+        free(serviceNamespacePath);
       return;
     }
   }
@@ -1982,6 +2022,8 @@ loadServiceAndRun (maps ** myMap, service * s1, map * request_inputs,
                            errstr);
 #endif
                   *eres = -1;
+                  if(serviceNamespacePath!=NULL)
+                    free(serviceNamespacePath);
                   return;
                 }
 
@@ -2163,6 +2205,8 @@ loadServiceAndRun (maps ** myMap, service * s1, map * request_inputs,
   *myMap = m;
   if(request_output_real_format!=NULL)
     *ioutputs = request_output_real_format;
+  if(serviceNamespacePath!=NULL)
+    free(serviceNamespacePath);
 }
 
 
@@ -2249,6 +2293,7 @@ int ensureFiltered(maps** ppmsConf,const char* pccType){
        ((pmName=getMapArray(pmsSection->content,"service",iCnt))!=NULL)){
       if(fetchService(NULL,ppmsConf,&psaService,NULL,pmPath->value,pmName->value,printExceptionReportResponseJ)!=0){
         ZOO_ERROR("ERROR fetching the service");
+        free(pcaName);
         return 1;
       }
       maps* pmsInputs=NULL;
@@ -2259,6 +2304,16 @@ int ensureFiltered(maps** ppmsConf,const char* pccType){
       freeService(&psaService);
       free(psaService);
       psaService=NULL;
+      if(pmsInputs!=NULL){
+        freeMaps(&pmsInputs);
+        free(pmsInputs);
+        pmsInputs=NULL;
+      }
+      if(pmsOutputs!=NULL){
+        freeMaps(&pmsOutputs);
+        free(pmsOutputs);
+        pmsOutputs=NULL;
+      }
       // Make sure to refresh pmsSection from the pmsConf updated from
       // the previous loadServiceAndRun invocation
       pmsSection=getMaps(*ppmsConf,pcaName);
@@ -2727,7 +2782,7 @@ int runRequest(map** inputs) {
               else if(strcmp(pcaMethod,"PATCH")==0)
                 pccAcceptHeader="Accept-Patch";
 
-              ZOO_DEBUG("Accept header: %s", pccAcceptHeader);
+              ZOO_DEBUG("Accept header: %s", pccAcceptHeader != NULL ? pccAcceptHeader : "(none)");
 
               if(pccAcceptHeader!=NULL){
                 map* pmRequestBodyLength=getMapArray(pmsTmp->content,"requestBody_length",i);
@@ -2856,6 +2911,7 @@ int runRequest(map** inputs) {
   char *fbkp, *fbkpid, *fbkpres, *fbkp1, *flog;
   FILE *f0, *f1;
   HINTERNET hInternet;
+  memset(&hInternet,0,sizeof(HINTERNET));
   service *s1=NULL;
   maps *request_output_real_format = NULL;
   maps *request_input_real_format = NULL;
@@ -2971,6 +3027,7 @@ int runRequest(map** inputs) {
           freeMaps(&pmsaConfig);
           free(pmsaConfig);
           free(pcaCgiQueryString);
+          free(pcaCgiContentType);
           free(pcBoundary);
           free(pcStartId);
           return 1;
@@ -3009,6 +3066,9 @@ int runRequest(map** inputs) {
       setMapInMaps(pmsaConfig,"headers","Status","415 Unsupported Media Type");
       errorException (&pmsaConfig, _("The Content-Type specified in the request is not supported by this ZOO-Kernel, please contact the service provider."), "UnsupportedMediaType", "Content-Type");
       free(pcaCgiContentType);
+      free(pcaCgiQueryString);
+      freeMaps(&pmsaConfig);
+      free(pmsaConfig);
       return 1;
     }
     free(pcaCgiContentType);
@@ -3026,15 +3086,18 @@ int runRequest(map** inputs) {
         FILE* pfResponse=fopen(pmsResponseFile->value,"r");
         zStatStruct f_status;
         int s=zStat(pmsResponseFile->value, &f_status);
-        if(s==0 && f_status.st_size>0){
+        if(pfResponse!=NULL && s==0 && f_status.st_size>0){
           char* pcaFcontent=(char*)malloc(sizeof(char)*(f_status.st_size+1));
           fread(pcaFcontent,f_status.st_size,sizeof(char),pfResponse);
           fclose(pfResponse);
+          pfResponse=NULL;
           fwrite(pcaFcontent,sizeof(char),f_status.st_size,stdout);
           fflush(stdout);
           unlink(pmsResponseFile->value);
           free(pcaFcontent);
         }
+        if(pfResponse!=NULL)
+          fclose(pfResponse);
       }else{
         pmsResponseFile=getMapFromMaps(pmsaConfig,"lenv","response_generated_size");
         if(pmsResponseFile!=NULL){
@@ -3043,6 +3106,9 @@ int runRequest(map** inputs) {
         }else
           printf("%s",pmsResponse->value);
       }
+      free(pcaCgiQueryString);
+      freeMaps(&pmsaConfig);
+      free(pmsaConfig);
       return 0;
     }
 
@@ -3137,25 +3203,35 @@ int runRequest(map** inputs) {
             free (*inputs);
             *inputs=NULL;
             free(pcaCgiQueryString);
+            free(pcaProcessId);
+            free(pcaFileName);
             return 1;
           }else{
             ZOO_ERROR("Process to undeploy found, but no package file found for this process, undeploy is not allowed.");
             setMapInMaps(pmsaConfig,"headers","Status","403 Forbidden");
-            map* error=createMap("code","ImmutableProcess");
-            addToMap(error,"message",_("The process cannot be modified."));
+            map* pmaError=createMap("code","ImmutableProcess");
+            addToMap(pmaError,"message",_("The process cannot be modified."));
             setMapInMaps(pmsaConfig,"headers","Content-Type","application/json;charset=UTF-8");
-            localPrintExceptionJ(&pmsaConfig,error);
+            localPrintExceptionJ(&pmsaConfig,pmaError);
             // Cleanup memory
-            /*freeMaps(&pmsaConfig);
-            free(pmsaConfig);*/
+            freeMap(&pmaError);
+            free(pmaError);
+            json_object_put(res4);
+            json_object_put(res3);
+            freeMaps(&pmsaConfig);
+            free(pmsaConfig);
             free (REQUEST);
             freeMap (inputs);
             free (*inputs);
             *inputs=NULL;
             free(pcaCgiQueryString);
+            free(pcaProcessId);
+            free(pcaFileName);
             return 1;
           }
         }
+        free(pcaProcessId);
+        free(pcaFileName);
       }
     } else
       if(((strcmp(cgiQueryString,"/processes")==0 ||
@@ -3236,6 +3312,8 @@ int runRequest(map** inputs) {
               free(pcaCgiQueryString);
               return 1;
             }
+            json_object_put(res4);
+            json_object_put(res3);
           }
         }
       }
@@ -3248,8 +3326,12 @@ int runRequest(map** inputs) {
       if(fetchService(zooRegistry,&pmsaConfig,&s1,request_inputs,conf_dir_,pcaProcessId,localPrintExceptionJ)!=0){
         // Cleanup memory
         register_signals(donothing);
-        /*freeMaps(&pmsaConfig);
-        free(pmsaConfig);*/
+        if(zooRegistry!=NULL){
+          freeRegistry(&zooRegistry);
+          free(zooRegistry);
+        }
+        freeMaps(&pmsaConfig);
+        free(pmsaConfig);
         free(REQUEST);
         freeMap(inputs);
         free(*inputs);
@@ -3310,7 +3392,7 @@ int runRequest(map** inputs) {
         sprintf(pacTmpUrl,"%s%s.html",pmTmpUrl->value,pcaCgiQueryString);
       }
       else{
-        pacTmpUrl=(char*)malloc((strlen(pmTmpUrl->value)+6)*sizeof(char));
+        pacTmpUrl=(char*)malloc((strlen(pmTmpUrl->value)+12)*sizeof(char));
         sprintf(pacTmpUrl,"%s/index.html",pmTmpUrl->value);
       }
       setMapInMaps(pmsaConfig,"headers","Location",pacTmpUrl);
@@ -3318,6 +3400,9 @@ int runRequest(map** inputs) {
       printHeaders(&pmsaConfig);
       fflush(stdout);
       free(pacTmpUrl);
+      free(pcaCgiQueryString);
+      freeMaps(&pmsaConfig);
+      free(pmsaConfig);
       return 1;
     }
 
@@ -3532,11 +3617,15 @@ int runRequest(map** inputs) {
             map* pmResult=getMapFromMaps(pmsaConfig,"running_job","json");
             if(pmResult!=NULL){
               json_object *pjoResult=parseJson(pmsaConfig,pmResult->value);
-              json_object_object_foreach(pjoResult, key, val) {
-                json_object_object_add(res,key,val);
+              if(pjoResult!=NULL){
+                json_object_object_foreach(pjoResult, key, val) {
+                  json_object_object_add(res,key,json_object_get(val));
+                }
+                json_object_put(pjoResult);
               }
             }
           }
+          free(jobId);
         }
       }
       else if(strcasecmp(pmCgiRequestMethod->value,"get")==0){
@@ -3598,14 +3687,15 @@ int runRequest(map** inputs) {
               if(strlen(jobId)>36)
                 jobId[36]=0;
               if(isValidUuid(jobId)==0){
-                map* error=createMap("code","NoSuchJob");
-                addToMap(error,"message",_("The JobID from the request is not valid."));
-                localPrintExceptionJ(&pmsaConfig,error);
+                map* pmaError=createMap("code","NoSuchJob");
+                addToMap(pmaError,"message",_("The JobID from the request is not valid."));
+                localPrintExceptionJ(&pmsaConfig,pmaError);
                 free(jobId);
-                freeMap(&error);
-                free (error);
+                freeMap(&pmaError);
+                free(pmaError);
                 json_object_put(res);
                 free(pcaCgiQueryString);
+                free(pcaEndUrl);
                 map* pmTest=getMap(request_inputs,"shouldFree");
                 if(pmTest!=NULL){
                   freeMap (inputs);
@@ -3623,14 +3713,15 @@ int runRequest(map** inputs) {
                 return 1;
               }
               if(strncasecmp(pcaEndUrl+36,"/results",8)!=0){
-                map* error=createMap("code","BadRequest");
-                addToMap(error,"message",_("The resource is not available"));
-                localPrintExceptionJ(&pmsaConfig,error);
+                map* pmaError=createMap("code","BadRequest");
+                addToMap(pmaError,"message",_("The resource is not available"));
+                localPrintExceptionJ(&pmsaConfig,pmaError);
                 free(jobId);
-                freeMap(&error);
-                free (error);
+                freeMap(&pmaError);
+                free (pmaError);
                 json_object_put(res);
                 free(pcaCgiQueryString);
+                free(pcaEndUrl);
                 map* pmTest=getMap(request_inputs,"shouldFree");
                 if(pmTest!=NULL){
                   freeMap (inputs);
@@ -3657,6 +3748,7 @@ int runRequest(map** inputs) {
                 free(error);
                 json_object_put(res);
                 free(pcaCgiQueryString);
+                free(pcaEndUrl);
                 map* pmTest=getMap(request_inputs,"shouldFree");
                 if(pmTest!=NULL){
                   freeMap (inputs);
@@ -3673,15 +3765,18 @@ int runRequest(map** inputs) {
                 free(pmsaConfig);
                 return 1;
               }else{
+                free(sid);
+                sid=NULL;
                 if(isRunning(pmsaConfig,jobId)>0){
-                  map* error=createMap("code","ResultNotReady");
-                  addToMap(error,"message",_("The job is still running."));
-                  localPrintExceptionJ(&pmsaConfig,error);
+                  map* pmaError=createMap("code","ResultNotReady");
+                  addToMap(pmaError,"message",_("The job is still running."));
+                  localPrintExceptionJ(&pmsaConfig,pmaError);
                   free(jobId);
-                  freeMap(&error);
-                  free(error);
+                  freeMap(&pmaError);
+                  free(pmaError);
                   json_object_put(res);
                   free(pcaCgiQueryString);
+                  free(pcaEndUrl);
                   map* pmTest=getMap(request_inputs,"shouldFree");
                   if(pmTest!=NULL){
                     freeMap (inputs);
@@ -3701,10 +3796,14 @@ int runRequest(map** inputs) {
                 }else{
                   char *pcaUrl0=getRealResultPath(pmsaConfig,jobId);
                   zStatStruct f_status;
+                  char* pcaOutputId=NULL;
                   int s=zStat(pcaUrl0, &f_status);
-                  if(strstr(pcaEndUrl+36,"results/")!=NULL && strlen(pcaEndUrl)>45){
+                  if(strstr(pcaEndUrl+36,"results/")!=NULL && strlen(pcaEndUrl)>45)
                     // Parse the output identifier stored in the {outputID} path parameter
-                    char* pcaOutputId=zStrdup(pcaEndUrl+45);
+                    pcaOutputId=zStrdup(pcaEndUrl+45);
+                  free(pcaEndUrl);
+                  pcaEndUrl=NULL;
+                  {
                     if(pcaOutputId!=NULL){
                       // Load result file to get the specific output
                       if(s==0 && f_status.st_size>0){
@@ -3748,9 +3847,16 @@ int runRequest(map** inputs) {
                                     freeService(&psService);
                                     free(psService);
                                   }
+                                  json_object_put(pjoResult);
+                                  json_object_put(res);
+                                  free(jobId);
+                                  free(pcaCgiQueryString);
 #ifdef RELY_ON_DB
                                   close_sql(pmsaConfig,0);
+                                  cleanUpSql(pmsaConfig);
 #endif
+                                  freeMaps(&pmsaConfig);
+                                  free(pmsaConfig);
                                   return 0;
                                 }else{
                                   // Read the file content of the reference URL
@@ -3785,6 +3891,14 @@ int runRequest(map** inputs) {
 #ifdef RELY_ON_DB
                                         close_sql(pmsaConfig,0);
 #endif
+                                        json_object_put(pjoResult);
+                                        if(psService!=NULL){
+                                          freeService(&psService);
+                                          free(psService);
+                                        }
+                                        free(pcaOutputId);
+                                        free(pcaUrl0);
+                                        free(jobId);
                                         goto jsonPrintOut;
                                       }else{
                                         // Unable to read file
@@ -3799,6 +3913,10 @@ int runRequest(map** inputs) {
                                         free(pcaFilepath);
                                         free(pcaFilename);
                                         json_object_put(pjoResult);
+                                        if(psService!=NULL){
+                                          freeService(&psService);
+                                          free(psService);
+                                        }
                                         free(pcaOutputId);
                                         free(pcaUrl0);
                                         free(jobId);
@@ -3878,6 +3996,14 @@ int runRequest(map** inputs) {
 #ifdef RELY_ON_DB
                                     close_sql(pmsaConfig,0);
 #endif
+                                    json_object_put(pjoResult);
+                                    if(psService!=NULL){
+                                      freeService(&psService);
+                                      free(psService);
+                                    }
+                                    free(pcaOutputId);
+                                    free(jobId);
+                                    free(pcaUrl0);
                                     goto jsonPrintOut;
                                   }
                                 }
@@ -3912,6 +4038,7 @@ int runRequest(map** inputs) {
                                   }
                                   freeService(&psService);
                                   free(psService);
+                                  psService=NULL;
                                 }
                               } else {
                                 // Default: return JSON representation of the output value
@@ -3921,6 +4048,14 @@ int runRequest(map** inputs) {
 #ifdef RELY_ON_DB
                               close_sql(pmsaConfig,0);
 #endif
+                              json_object_put(pjoResult);
+                              if(psService!=NULL){
+                                freeService(&psService);
+                                free(psService);
+                              }
+                              free(pcaOutputId);
+                              free(pcaUrl0);
+                              free(jobId);
                               goto jsonPrintOut;
                             } else if(pjoResult!=NULL){
                               // Result is not an object
@@ -3937,6 +4072,14 @@ int runRequest(map** inputs) {
 #ifdef RELY_ON_DB
                                 close_sql(pmsaConfig,0);
 #endif
+                                json_object_put(pjoResult);
+                                if(psService!=NULL){
+                                  freeService(&psService);
+                                  free(psService);
+                                }
+                                free(pcaOutputId);
+                                free(pcaUrl0);
+                                free(jobId);
                                 goto jsonPrintOut;
                               }else{
                                 // Output type not supported
@@ -3949,6 +4092,10 @@ int runRequest(map** inputs) {
                                 freeMap(&error);
                                 free(error);
                                 json_object_put(pjoResult);
+                                if(psService!=NULL){
+                                  freeService(&psService);
+                                  free(psService);
+                                }
                                 free(pcaOutputId);
                                 free(pcaUrl0);
                                 free(jobId);
@@ -3984,6 +4131,10 @@ int runRequest(map** inputs) {
                             freeMap(&error);
                             free(error);
                             json_object_put(pjoResult);
+                            if(psService!=NULL){
+                              freeService(&psService);
+                              free(psService);
+                            }
                             free(pcaOutputId);
                             free(pcaUrl0);
                             free(jobId);
@@ -4008,6 +4159,10 @@ int runRequest(map** inputs) {
                             return 1;
                           }
                         }
+                        if(psService!=NULL){
+                          freeService(&psService);
+                          free(psService);
+                        }
                       }
                       free(pcaOutputId);
                     }
@@ -4028,6 +4183,7 @@ int runRequest(map** inputs) {
                         addToMap(error,"message",json_object_get_string(pjoMessage));
                         localPrintExceptionJ(&pmsaConfig,error);
                         free(jobId);
+                        free(pcaUrl0);
                         freeMap(&error);
                         free(error);
 #ifdef RELY_ON_DB
@@ -4073,7 +4229,11 @@ int runRequest(map** inputs) {
                         setMapInMaps(pmsaConfig,"lenv","Message",tmpStr0);
                         free(tmpStr0);
                         free(tmpStr1);
-                      }
+                      }else if(tmpStr!=NULL)
+                        free(tmpStr);
+                      freeMap(&statusInfo);
+                      free(statusInfo);
+                      free(pcaUrl0);
                       map* error=createMap("code","NoApplicableCode");
                       addToMap(error,"message",_("The service failed to execute."));
                       localPrintExceptionJ(&pmsaConfig,error);
@@ -4192,29 +4352,42 @@ int runRequest(map** inputs) {
             jobj = json_tokener_parse_ex(tok, mystring, slen);
           } while ((jerr = json_tokener_get_error(tok)) == json_tokener_continue);
           if (jerr != json_tokener_success) {
-            map* pamError=createMap("code","InvalidParameterValue");
+            map* pmaError=createMap("code","InvalidParameterValue");
             const char* pcTmpErr=json_tokener_error_desc(jerr);
             const char* pccErr=_("ZOO-Kernel cannot parse your POST data: %s");
-            char* pacMessage=(char*)malloc((strlen(pcTmpErr)+strlen(pccErr)+1)*sizeof(char));
-            sprintf(pacMessage,pccErr,pcTmpErr);
-            addToMap(pamError,"message",pacMessage);
-            localPrintExceptionJ(&pmsaConfig,pamError);
+            char* pcaMessage=(char*)malloc((strlen(pcTmpErr)+strlen(pccErr)+1)*sizeof(char));
+            sprintf(pcaMessage,pccErr,pcTmpErr);
+            addToMap(pmaError,"message",pcaMessage);
+            localPrintExceptionJ(&pmsaConfig,pmaError);
             ZOO_ERROR("ZOO-Kernel cannot parse your POST data: %s\n", json_tokener_error_desc(jerr));
             json_tokener_free(tok);
+            free(pcaMessage);
+            freeMap(&pmaError);
+            free(pmaError);
+            json_object_put(res);
+            free(pcaCgiQueryString);
             freeMaps(&pmsaConfig);
             free(pmsaConfig);
             return 1;
           }
           if (tok->char_offset < slen){
-            map* pamError=createMap("code","InvalidParameterValue");
+            map* pmaError=createMap("code","InvalidParameterValue");
             const char* pcTmpErr="None";
             const char* pccErr=_("ZOO-Kernel cannot parse your POST data: %s");
-            char* pacMessage=(char*)malloc((strlen(pcTmpErr)+strlen(pccErr)+1)*sizeof(char));
-            sprintf(pacMessage,pccErr,pcTmpErr);
-            addToMap(pamError,"message",pacMessage);
-            localPrintExceptionJ(&pmsaConfig,pamError);
+            char* pcaMessage=(char*)malloc((strlen(pcTmpErr)+strlen(pccErr)+1)*sizeof(char));
+            sprintf(pcaMessage,pccErr,pcTmpErr);
+            addToMap(pmaError,"message",pcaMessage);
+            localPrintExceptionJ(&pmsaConfig,pmaError);
             ZOO_ERROR("ZOO-Kernel cannot parse your POST data: %s\n", json_tokener_error_desc(jerr));
             json_tokener_free(tok);
+            free(pcaMessage);
+            freeMap(&pmaError);
+            free(pmaError);
+            json_object_put(jobj);
+            json_object_put(res);
+            free(pcaCgiQueryString);
+            freeMaps(&pmsaConfig);
+            free(pmsaConfig);
             return 1;
           }
           json_tokener_free(tok);
@@ -4245,6 +4418,10 @@ int runRequest(map** inputs) {
           ZOO_DEBUG("Service is already deployed, skipping deployment step %d.", eres);
           isAlreadyDeployed=true;
           bBypassed=true;
+          if(cIdentifier!=NULL &&
+              (deployServiceProvider==NULL || cIdentifier!=deployServiceProvider->value))
+            free(cIdentifier);
+          json_object_put(jobj);
           goto printDescription;
         }
 #endif
@@ -4254,6 +4431,17 @@ int runRequest(map** inputs) {
           // Cleanup memory
           register_signals(donothing);
           ZOO_ERROR("fetch service failed!");
+          if(zooRegistry!=NULL){
+            freeRegistry(&zooRegistry);
+            free(zooRegistry);
+          }
+#ifdef DRU_ENABLED
+          if(deployServiceProvider==NULL || cIdentifier!=deployServiceProvider->value)
+#endif
+            free(cIdentifier);
+          json_object_put(jobj);
+          freeMaps(&pmsaConfig);
+          free(pmsaConfig);
           free(REQUEST);
           json_object_put(res);
           freeMap(inputs);
@@ -4264,7 +4452,10 @@ int runRequest(map** inputs) {
           zooXmlCleanupNs();
           return -1;
         }
-        free(cIdentifier);
+#ifdef DRU_ENABLED
+        if(deployServiceProvider==NULL || cIdentifier!=deployServiceProvider->value)
+#endif
+          free(cIdentifier);
         if((preference!=NULL && strstr(preference->value,"respond-async")!=NULL) ||
             (mode!=NULL && strncasecmp(mode->value,"async",5)==0))
           setMapInMaps(pmsaConfig,"lenv","execute_mode","async");
@@ -4825,6 +5016,12 @@ int runRequest(map** inputs) {
             if(fetchService(zooRegistry,&pmsaConfig,&s1,
                          request_inputs,conf_dir_,cIdentifier,localPrintExceptionJ)!=0){
             }
+            else if(s1!=NULL){
+              freeService(&s1);
+              free(s1);
+              s1=NULL;
+            }
+            free(cIdentifier);
           }else{
             map* pmError=createMap("code","InternalError");
             addToMap(pmError,"message",_("Something went wrong, no more information available."));
@@ -5832,9 +6029,15 @@ int runRequest(map** inputs) {
     }
   else{
     //InternetCloseHandle (&hInternet);
+    map* pmExecutionType=getMapFromMaps(pmsaConfig,"main","executionType");
+    if(pmExecutionType!=NULL && strncasecmp(pmExecutionType->value,"xml",3)==0)
+      InternetCloseHandle (&hInternet);
     cleanUpSql(pmsaConfig);
   }
-
+  if(zooRegistry!=NULL){
+    freeRegistry(&zooRegistry);
+    free(zooRegistry);
+  }
   if(s1!=NULL){
     freeService (&s1);
     free (s1);
@@ -5867,6 +6070,56 @@ int runRequest(map** inputs) {
 
 #ifdef USE_AMQP
 /**
+ * Free a maps pointer and set it to NULL (no-op if it is already NULL).
+ *
+ * @param ppmsMaps the maps pointer to free
+ */
+static void freeAsyncMaps(maps** ppmsMaps){
+  if(ppmsMaps!=NULL && *ppmsMaps!=NULL){
+    freeMaps(ppmsMaps);
+    free(*ppmsMaps);
+    *ppmsMaps=NULL;
+  }
+}
+
+/**
+ * Free the memory allocated by the process running an asynchronous job
+ * (see runAsyncRequest). Every pointer is set to NULL once freed, so that
+ * the function can be called from any exit point of the process.
+ *
+ * @param ppmsLconf the copy of the main configuration maps
+ * @param ppmsInputs the inputs maps (request_input_real_format)
+ * @param ppmsOutputs the outputs maps (request_output_real_format)
+ * @param ppmsStatus the status maps (bmap)
+ * @param ppmServiceName the map containing the service name (r_inputs1)
+ * @param ppcaResFile the path of the .res file (fbkpres)
+ * @param ppcaInitFile the path of the initial response file (fbkp)
+ * @param ppcaLogFile the path of the error log file (flog)
+ * @param ppcaFinalFile the path of the final response file (fbkp1)
+ */
+static void freeAsyncJob(maps** ppmsLconf,maps** ppmsInputs,
+                         maps** ppmsOutputs,maps** ppmsStatus,
+                         map** ppmServiceName,char** ppcaResFile,
+                         char** ppcaInitFile,char** ppcaLogFile,
+                         char** ppcaFinalFile){
+  freeAsyncMaps(ppmsInputs);
+  freeAsyncMaps(ppmsOutputs);
+  freeAsyncMaps(ppmsStatus);
+  freeAsyncMaps(ppmsLconf);
+  if(ppmServiceName!=NULL && *ppmServiceName!=NULL){
+    freeMap(ppmServiceName);
+    free(*ppmServiceName);
+    *ppmServiceName=NULL;
+  }
+  char** pppcaFiles[4]={ppcaResFile,ppcaInitFile,ppcaLogFile,ppcaFinalFile};
+  for(int iCnt=0;iCnt<4;iCnt++)
+    if(pppcaFiles[iCnt]!=NULL && *pppcaFiles[iCnt]!=NULL){
+      free(*pppcaFiles[iCnt]);
+      *pppcaFiles[iCnt]=NULL;
+    }
+}
+
+/**
  * Process the request asyncrhonously.
  *
  * @param conf the main configuration maps 
@@ -5886,12 +6139,13 @@ runAsyncRequest (maps** ppmsConf, map ** ppmLenv, map ** irequest_inputs,json_ob
   map *schema=getMapFromMaps(conf,"database","schema");
   map* pmAsyncWorkers=getMapFromMaps(conf,"server","async_worker");
 
-  char acHost[256];
-  int hostname=gethostname(acHost, sizeof(acHost));
-  struct hostent *host_entry = gethostbyname(acHost);
-  char *pcIP = inet_ntoa(*((struct in_addr*) host_entry->h_addr_list[0]));
+  char acIP[64];
+  if(getHostAddress(acIP,sizeof(acIP))!=0){
+    ZOO_ERROR("Unable to get the address of the current host, use 127.0.0.1");
+    snprintf(acIP,sizeof(acIP),"127.0.0.1");
+  }
+  char *pcIP = acIP;
   ZOO_DEBUG("IP address %s", pcIP);
-  ZOO_DEBUG("Host name %s", acHost);
   char* pcaSqlQuery2=(char*)malloc(((2*strlen(schema->value))+
                                   strlen(pcIP)+strlen(pmAsyncWorkers->value)+
                                   strlen(SQL_REGISTER_SERVER)+1)*sizeof(char));
@@ -5912,13 +6166,19 @@ runAsyncRequest (maps** ppmsConf, map ** ppmLenv, map ** irequest_inputs,json_ob
     poFeature = res->GetNextFeature();
     if( poFeature != NULL ){
       while( poFeature != NULL ){
-        if(atoi(poFeature->GetFieldAsString( 0 ))==0){
+        int iAvailable=atoi(poFeature->GetFieldAsString( 0 ));
+        OGRFeature::DestroyFeature( poFeature );
+        poFeature = NULL;
+        if(iAvailable==0){
           ZOO_DEBUG(_("No need to run the async request, it has been taken"
                       "into account by another worker!"));
+          cleanFetchSql(conf,iSqlCon-1,res);
         }else{
           cleanFetchSql(conf,iSqlCon-1,res);
           close_sql(conf,0);
-
+#ifndef WIN32
+          signal(SIGCHLD,SIG_DFL);
+#endif
           int forkId=fork();
           if(forkId==0){
             char ntmp[1024];
@@ -6065,8 +6325,14 @@ runAsyncRequest (maps** ppmsConf, map ** ppmLenv, map ** irequest_inputs,json_ob
 #ifndef WIN32
                 zDup2 (saved_stdout, fileno (stdout));
 #endif
-                return errorException (&lconf, message->value,
-                                       type->value, NULL);
+                int iErrorResult=errorException (&lconf, message->value,
+                                                 type->value, NULL);
+                if(zooRegistry!=NULL){
+                  freeRegistry(&zooRegistry);
+                  free(zooRegistry);
+                }
+                freeAsyncMaps(&lconf);
+                return iErrorResult;
               }
 #ifndef WIN32
               zDup2 (saved_stdout, fileno (stdout));
@@ -6095,7 +6361,13 @@ runAsyncRequest (maps** ppmsConf, map ** ppmLenv, map ** irequest_inputs,json_ob
             addToMap(request_inputs,"metapath","");
             setMapInMaps(lconf,"lenv","metapath","");
             ZOO_DEBUG("Fetch service metadata");
-            if(fetchService(zooRegistry,&lconf,&s1,request_inputs,conf_dir,r_inputs->value,printExceptionReportResponse)!=0){
+            int iFetchResult=fetchService(zooRegistry,&lconf,&s1,request_inputs,conf_dir,r_inputs->value,printExceptionReportResponse);
+            if(zooRegistry!=NULL){
+              freeRegistry(&zooRegistry);
+              free(zooRegistry);
+              zooRegistry=NULL;
+            }
+            if(iFetchResult!=0){
               // Cleanup memory
               invokeBasicCallback(lconf,SERVICE_FAILED);
               freeMaps(&lconf);
@@ -6146,7 +6418,7 @@ runAsyncRequest (maps** ppmsConf, map ** ppmLenv, map ** irequest_inputs,json_ob
             if(vid<0)
               vid=0;
 
-            char *fbkp, *fbkpid, *fbkpres, *fbkp1, *flog;
+            char *fbkp=NULL, *fbkpres=NULL, *fbkp1=NULL, *flog=NULL;
             FILE *f0, *f1;
             int pid;
 
@@ -6291,8 +6563,12 @@ runAsyncRequest (maps** ppmsConf, map ** ppmLenv, map ** irequest_inputs,json_ob
               fflush (stderr);
               fclose (f0);
               fclose (f1);
-              if(dumpBackFinalFile(lconf,fbkp,fbkp1)<0)
+              if(dumpBackFinalFile(lconf,fbkp,fbkp1)<0){
+                freeAsyncJob(&lconf,&request_input_real_format,
+                             &request_output_real_format,&bmap,&r_inputs1,
+                             &fbkpres,&fbkp,&flog,&fbkp1);
                 return -1;
+              }
 #ifndef RELY_ON_DB
               dumpMapsToFile(bmap,fbkpres,1);
               removeShmLock (lconf, 1);
@@ -6314,10 +6590,9 @@ runAsyncRequest (maps** ppmsConf, map ** ppmLenv, map ** irequest_inputs,json_ob
 #endif
               close_sql(lconf,0);
 #endif
-              freeMaps (&request_input_real_format);
-              free (request_input_real_format);
-              freeMaps (&request_output_real_format);
-              free (request_output_real_format);
+              freeAsyncJob(&lconf,&request_input_real_format,
+                           &request_output_real_format,&bmap,&r_inputs1,
+                           &fbkpres,&fbkp,&flog,&fbkp1);
               freeMaps (&tmpmaps);
               free (tmpmaps);
               return -1;
@@ -6383,8 +6658,12 @@ runAsyncRequest (maps** ppmsConf, map ** ppmLenv, map ** irequest_inputs,json_ob
             fclose (f0);
             fclose (f1);
 
-            if(dumpBackFinalFile(lconf,fbkp,fbkp1)<0)
+            if(dumpBackFinalFile(lconf,fbkp,fbkp1)<0){
+              freeAsyncJob(&lconf,&request_input_real_format,
+                           &request_output_real_format,&bmap,&r_inputs1,
+                           &fbkpres,&fbkp,&flog,&fbkp1);
               return -1;
+            }
             map *pmPid=getMapFromMaps(lconf,"lenv","file.pid");
             if(pmPid!=NULL)
               zUnlink (pmPid->value);
@@ -6425,8 +6704,7 @@ runAsyncRequest (maps** ppmsConf, map ** ppmLenv, map ** irequest_inputs,json_ob
               dumpMapsToFile(pmsLogs,pcaPath,1);
               free(pcaPath);
             }
-            freeMaps(&bmap);
-            free(bmap);
+            freeAsyncMaps(&bmap);
             zUnlink (fbkp1);
             unhandleStatus (lconf);
             //zSleep(100000);
@@ -6436,14 +6714,22 @@ runAsyncRequest (maps** ppmsConf, map ** ppmLenv, map ** irequest_inputs,json_ob
                                            strlen(uusid->value)+36)*sizeof(char));
             sprintf(sqlQuery2,"DELETE FROM %s.workers WHERE uuid='%s'",schema->value,uusid->value);
             OGRLayer *res2=fetchSql(lconf,iSqlCon-1,sqlQuery2);
+            cleanFetchSql(lconf,iSqlCon-1,res2);
             free(sqlQuery2);
-            freeMaps(&lconf);
-            free(lconf);
+            freeAsyncJob(&lconf,&request_input_real_format,
+                         &request_output_real_format,&bmap,&r_inputs1,
+                         &fbkpres,&fbkp,&flog,&fbkp1);
           }else{
             if(forkId<0){
               ZOO_DEBUG(_("Unable to create a new process, please try later!"));
-            }else
-              wait(0);
+            }else{
+              int iChildStatus=0;
+              while(waitpid(forkId,&iChildStatus,0)<0 && errno==EINTR);
+              releaseJobWorker(conf,uusid->value,
+                WIFSIGNALED(iChildStatus) ||
+                (WIFEXITED(iChildStatus) && WEXITSTATUS(iChildStatus)!=0));
+            }
+              //wait(0);
           }
         }
         poFeature = NULL;

@@ -1844,18 +1844,23 @@ void freeRegistry(registry** prReg){
   registry* prLocalRef=*prReg;
   while(prLocalRef!=NULL){
     services* psServ=prLocalRef->content;
+    registry* prNext=prLocalRef->next;
     free(prLocalRef->name);
     while(psServ!=NULL){
       service* psServ1=psServ->content;
-      psServ=psServ->next;
+      services* psNext=psServ->next;
       if(psServ1!=NULL){
-	freeService(&psServ1);
-	free(psServ1);
-	psServ1=NULL;
+        freeService(&psServ1);
+        free(psServ1);
+        psServ1=NULL;
       }
+      free(psServ);
+      psServ=psNext;
     }
-    prLocalRef=prLocalRef->next;
-  }    
+    if(prLocalRef!=*prReg)
+      free(prLocalRef);
+    prLocalRef=prNext;
+  }
 }
 
 /**

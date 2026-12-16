@@ -54,13 +54,16 @@ int printAFile(maps** ppmsConf, char* pcFilePath, zStatStruct zssStatus,void (fu
   maps* pmsConf=*ppmsConf;
   FILE *pfRequest = fopen (pcFilePath, "rb");
   if(pfRequest==NULL){
-    map* error=createMap("code","NotFound");
-    addToMap(error,"message",_("The resource is not available"));
-    funcError(ppmsConf,error);
+    map* pmaError=createMap("code","NotFound");
+    addToMap(pmaError,"message",_("The resource is not available"));
+    funcError(ppmsConf,pmaError);
+    freeMap(&pmaError);
+    free(pmaError);
     return -1;
   }
   char* pcaFcontent=(char*)malloc(sizeof(char)*(zssStatus.st_size+1));
   ssize_t sLength = fread(pcaFcontent,zssStatus.st_size,sizeof(char),pfRequest);
+  fclose(pfRequest);
   pcaFcontent[zssStatus.st_size]=0;
   printHeaders(ppmsConf);
   printf("Status: 200 OK \r\n\r\n");
@@ -1682,7 +1685,7 @@ void printFullDescription(xmlDocPtr doc,int in,elements *elem,const char* type,x
 	      xmlAddChild(nc3,nc6);
 	    else{
 	      xmlAddChild(nc5,nc6);
-	      xmlAddChild(nc55,nc6);
+	      xmlAddChild(nc55,xmlCopyNode(nc6,1));
 	    }
 	    isAnyValue=-1;
 	  }
@@ -1792,7 +1795,7 @@ void printFullDescription(xmlDocPtr doc,int in,elements *elem,const char* type,x
 	      xmlAddChild(nc3,nc6);
 	    else{
 	      xmlAddChild(nc5,nc6);
-	      xmlAddChild(nc55,nc6);
+	      xmlAddChild(nc55,xmlCopyNode(nc6,1));
 	    }
 	  }
 	  else
@@ -1815,7 +1818,7 @@ void printFullDescription(xmlDocPtr doc,int in,elements *elem,const char* type,x
 	      xmlAddChild(nc3,nc8);
 	    else{
 	      xmlAddChild(nc5,nc8);
-	      xmlAddChild(nc55,nc8);
+	      xmlAddChild(nc55,xmlCopyNode(nc8,1));
 	    }
 	    datatype=1;
 	  }
@@ -1829,7 +1832,7 @@ void printFullDescription(xmlDocPtr doc,int in,elements *elem,const char* type,x
 	    nc7 = xmlNewNode(ns_ows, BAD_CAST "DefaultValue");
 	    xmlAddChild(nc7,xmlNewText(BAD_CAST tmp1->value));
 	    xmlAddChild(nc5,nc7);
-	    xmlAddChild(nc55,nc7);
+	    xmlAddChild(nc55,xmlCopyNode(nc7,1));
 	  }
 	}
 
@@ -1860,17 +1863,17 @@ void printFullDescription(xmlDocPtr doc,int in,elements *elem,const char* type,x
 	    if(vid==1){
 	      int oI=0;
 	      for(oI=0;oI<3;oI++)
-		if((tmp1=getMap(_tmp->content,orderedFields[oI]))!=NULL){
-		  xmlNewProp(nc5,BAD_CAST orderedFields[oI],BAD_CAST tmp1->value);
-		}
-	    }
-	  }
-	  else
-	    if(vid==0)
-	      nc5 = xmlNewNode(NULL, BAD_CAST "Supported");
-	  hasSupported=0;
-	}else
-	  if(datatype==0){
+          if((tmp1=getMap(_tmp->content,orderedFields[oI]))!=NULL){
+              xmlNewProp(nc5,BAD_CAST orderedFields[oI],BAD_CAST tmp1->value);
+          }
+      }
+    }
+    else
+      if(vid==0)
+        nc5 = xmlNewNode(NULL, BAD_CAST "Supported");
+    hasSupported=0;
+  }else
+    if(datatype==0){
 	    nc5 = xmlNewNode(ns1, BAD_CAST "Format");
 	    if(vid==1){
 	      int oI=0;
@@ -1898,140 +1901,145 @@ void printFullDescription(xmlDocPtr doc,int in,elements *elem,const char* type,x
 	       strcmp(tmp1->name,"DataType")!=0 &&
 	       strcasecmp(tmp1->name,"extension")!=0){
 	      if(datatype!=1){
-		if(datatype==2 && vid==1){
-		  nc6 = xmlNewNode(ns, BAD_CAST "SupportedCRS");
-		}
-		else{
-		  char *tmp2=zCapitalize1(tmp1->name);
-		  nc6 = xmlNewNode(NULL, BAD_CAST tmp2);
-		  free(tmp2);
-		}
-	      }
-	      else{
-		char *tmp2=zCapitalize(tmp1->name);
-		nc6 = xmlNewNode(ns_ows, BAD_CAST tmp2);
-		free(tmp2);
-	      }
-	      if(datatype==2){
-		char *tmpv,*tmps;
-		tmps=strtok_r(tmp1->value,",",&tmpv);
-		while(tmps){
-		  xmlAddChild(nc6,xmlNewText(BAD_CAST tmps));
-		  tmps=strtok_r(NULL,",",&tmpv);
-		  if(tmps){
-		    char *tmp2=zCapitalize1(tmp1->name);
-		    nc6 = xmlNewNode(NULL, BAD_CAST tmp2);
-		    free(tmp2);
-		  }
-		}
-	      }
-	      else{
-		xmlAddChild(nc6,xmlNewText(BAD_CAST tmp1->value));
-	      }
-	      if(vid==0 || oI>=3){
-		if(vid==0 || oI!=4){
-		  if(datatype==2 && vid==1)
-		    xmlAddChild(nc3,nc6);
-		  else
-		    xmlAddChild(nc5,nc6);
-		}
-		else{
-		  if(oI!=4)
-		    xmlFreeNode(nc6);
-		  else{
-		    nc56=xmlCopyNode(nc55,1);
-		    xmlReplaceNode(xmlGetLastChild(nc56),nc6);
-		    xmlAddChild(nc3,nc56);
-		  }
-		}
-	      }
-	      else{
-		xmlFreeNode(nc6);
-	      }
-	    }
-	    tmp1=tmp1->next;
-	  }
-	if(hasSupported<=0){
-	  if(datatype==0){
-	    if(vid==0){
-	      xmlAddChild(nc4,nc5);
-	      xmlAddChild(nc3,nc4);
-	    }
-	    else{
-	      xmlAddChild(nc3,nc5);
-	    }
+          if(datatype==2 && vid==1){
+            nc6 = xmlNewNode(ns, BAD_CAST "SupportedCRS");
+          }
+          else{
+            char *tmp2=zCapitalize1(tmp1->name);
+            nc6 = xmlNewNode(NULL, BAD_CAST tmp2);
+            free(tmp2);
+          }
+              }
+              else{
+                char *tmp2=zCapitalize(tmp1->name);
+                nc6 = xmlNewNode(ns_ows, BAD_CAST tmp2);
+                free(tmp2);
+              }
+              if(datatype==2){
+                char *tmpv,*tmps;
+                tmps=strtok_r(tmp1->value,",",&tmpv);
+                while(tmps){
+                  xmlAddChild(nc6,xmlNewText(BAD_CAST tmps));
+                  tmps=strtok_r(NULL,",",&tmpv);
+                  if(tmps){
+                    char *tmp2=zCapitalize1(tmp1->name);
+                    nc6 = xmlNewNode(NULL, BAD_CAST tmp2);
+                    free(tmp2);
+                  }
+                }
+              }
+              else{
+                xmlAddChild(nc6,xmlNewText(BAD_CAST tmp1->value));
+              }
+              if(vid==0 || oI>=3){
+                if(vid==0 || oI!=4){
+                  if(datatype==2 && vid==1)
+                    xmlAddChild(nc3,nc6);
+                  else
+                    xmlAddChild(nc5,nc6);
+                }
+                else{
+                  if(oI!=4)
+                    xmlFreeNode(nc6);
+                  else{
+                    nc56=xmlCopyNode(nc55,1);
+                    xmlReplaceNode(xmlGetLastChild(nc56),nc6);
+                    xmlAddChild(nc3,nc56);
+                  }
+                }
+              }
+              else{
+                xmlFreeNode(nc6);
+              }
+            }
+            tmp1=tmp1->next;
+          }
+        if(hasSupported<=0){
+          if(datatype==0){
+            if(vid==0){
+              xmlAddChild(nc4,nc5);
+              xmlAddChild(nc3,nc4);
+            }
+            else{
+              xmlAddChild(nc3,nc5);
+            }
 
-	  }else{
-	    if(datatype==2 && vid==0)
-	      xmlAddChild(nc3,nc5);
-	  }
-	  hasSupported=1;
-	}
-	else
-	  if(datatype==0){
-	    if(vid==0){
-	      xmlAddChild(nc4,nc5);
-	      xmlAddChild(nc3,nc4);
-	    }
-	    else{
-	      xmlAddChild(nc3,nc5);
-	    }
-	  }
-	  else
-	    if(datatype==0){
-	      xmlFreeNode(nc4);
-	      xmlAddChild(nc3,nc5);
-	    }
+          }else{
+            if(datatype==2 && vid==0)
+              xmlAddChild(nc3,nc5);
+          }
+          hasSupported=1;
+        }
+        else
+          if(datatype==0){
+            if(vid==0){
+              xmlAddChild(nc4,nc5);
+              xmlAddChild(nc3,nc4);
+            }
+            else{
+              xmlAddChild(nc3,nc5);
+            }
+          }
+          else
+            if(datatype==0){
+              xmlFreeNode(nc4);
+              xmlAddChild(nc3,nc5);
+            }
 
-	_tmp=_tmp->next;
+        _tmp=_tmp->next;
       }
 
       if(hasSupported==0){
-	if(datatype==0 && vid!=0){
-	  xmlFreeNode(nc4);
-	}
-	xmlFreeNode(nc5);
+        if(datatype==0 && vid!=0){
+          xmlFreeNode(nc4);
+        }
+        xmlFreeNode(nc5);
+      }
+      if(nc55!=NULL){
+        xmlFreeNode(nc55);
+        nc55=NULL;
       }
 
       _tmp=e->defaults;
       if(datatype==1 && hasUOM1==true){
-	if(vid==0){
-	  xmlAddChild(nc4,nc5);
-	  xmlAddChild(nc3,nc4);
-	}
-	else{
-	  xmlAddChild(nc3,nc5);
-	}
+        if(vid==0){
+          xmlAddChild(nc4,nc5);
+          xmlAddChild(nc3,nc4);
+        }
+        else{
+          xmlAddChild(nc3,nc5);
+        }
       }
 
       if(vid==0 && _tmp!=NULL && (tmp1=getMap(_tmp->content,"value"))!=NULL){
-	nc7 = xmlNewNode(NULL, BAD_CAST "DefaultValue");
-	xmlAddChild(nc7,xmlNewText(BAD_CAST tmp1->value));
-	xmlAddChild(nc3,nc7);
+        nc7 = xmlNewNode(NULL, BAD_CAST "DefaultValue");
+        xmlAddChild(nc7,xmlNewText(BAD_CAST tmp1->value));
+        xmlAddChild(nc3,nc7);
       }
       xmlAddChild(nc2,nc3);
     }else{
       if(e->child!=NULL && vid!=0){
-	printFullDescription(doc,in,e->child,type,ns,ns_ows,nc2,vid,fromDb,NULL);
+        printFullDescription(doc,in,e->child,type,ns,ns_ows,nc2,vid,fromDb,NULL);
       }
     }
     if(e->child!=NULL && vid==0){
       elements* children=dupElements(e->child);
       elements* cursor=children;
       while(cursor!=NULL){
-	elements* ccursor=cursor;
-	char* tmp=zStrdup(ccursor->name);
-	free(ccursor->name);
-	ccursor->name=(char*)malloc((strlen(tmp)+strlen(e->name)+2)*sizeof(char));
-	sprintf(ccursor->name,"%s.%s",e->name,tmp);
-	cursor=cursor->next;
+        elements* ccursor=cursor;
+        char* pcaTmp=zStrdup(ccursor->name);
+        free(ccursor->name);
+        ccursor->name=(char*)malloc((strlen(pcaTmp)+strlen(e->name)+2)*sizeof(char));
+        sprintf(ccursor->name,"%s.%s",e->name,pcaTmp);
+        free(pcaTmp);
+        cursor=cursor->next;
       }
       printFullDescription(doc,in,children,type,ns,ns_ows,nc1,vid,fromDb,serviceType);
       freeElements(&children);
       free(children);
     }else{
       if(nc2!=NULL){
-	xmlAddChild(nc1,nc2);
+        xmlAddChild(nc1,nc2);
       }
     }
     e=e->next;
@@ -2105,6 +2113,7 @@ void printProcessResponse(maps** ppmsConf,map* request, int pid,service* serv,co
         sprintf(pcaFilePath,"%s/GetStatus.zcfg",ntmp);
       }
       statRes=stat(pcaFilePath,&myFileInfo);
+      free(pcaFilePath);
       if(statRes==0){
         char currentSid[128];
         map* tmpm=getMap(tmp_maps->content,"rewriteUrl");
@@ -2940,24 +2949,28 @@ void localPrintException(maps** pmsConf,map* pmError){
  */
 int errorException(maps **pmsConf, const char *message, const char *errorcode, const char *locator)
 {
+  maps* pmsNoConf=NULL;
+  if(pmsConf==NULL)
+    pmsConf=&pmsNoConf;
   map* pmExectionType=getMapFromMaps(*pmsConf,"main","executionType");
-  map* errormap = createMap("text", message);
-  addToMap(errormap,"code", errorcode);
+  map* pmaErrormap = createMap("text", message);
+  addToMap(pmaErrormap,"code", errorcode);
   if(locator!=NULL)
-    addToMap(errormap,"locator", locator);
+    addToMap(pmaErrormap,"locator", locator);
   else
-    addToMap(errormap,"locator", "NULL");
+    addToMap(pmaErrormap,"locator", "NULL");
   if(pmExectionType!=NULL && strncasecmp(pmExectionType->value,"xml",3)==0)
-    localPrintException(pmsConf,errormap);
+    localPrintException(pmsConf,pmaErrormap);
   else{
-    localPrintException(pmsConf,errormap);
-    setMapInMaps(*pmsConf,"lenv","no-headers","true");
+    localPrintException(pmsConf,pmaErrormap);
+    if(*pmsConf!=NULL)
+      setMapInMaps(*pmsConf,"lenv","no-headers","true");
   }
 #ifdef LOG_CONSOLE_ENABLED
     logConsoleMessage(message);
 #endif
-  freeMap(&errormap);
-  free(errormap);
+  freeMap(&pmaErrormap);
+  free(pmaErrormap);
   return -1;
 }
 
@@ -3021,11 +3034,14 @@ char* produceFileUrl(service* psService,maps* pmsConf,maps* pmsOutputs,const cha
       sprintf(acTmpMsg,
 	      _("Unable to create the file \"%s\" for storing the %s final result."),
 	      pcaFileName,pmsOutputs->name);
-      map* pmError=createMap("code","InternalError");
-      addToMap(pmError,"message",acTmpMsg);
-      printExceptionReportResponseJ(&pmsConf,pmError);
+      map* pmaError=createMap("code","InternalError");
+      addToMap(pmaError,"message",acTmpMsg);
+      printExceptionReportResponseJ(&pmsConf,pmaError);
+      freeMap(&pmaError);
+      free(pmaError);
       free(pcaFileName);
       free(pcaFilePath);
+      free(pcaFileUrl);
       return NULL;
     }
 
@@ -3035,12 +3051,15 @@ char* produceFileUrl(service* psService,maps* pmsConf,maps* pmsOutputs,const cha
       sprintf(acTmpMsg,
 	      _("No value found for the requested output %s."),
 	      pmsOutputs->name);
-      map* pmError=createMap("code","InternalError");
-      addToMap(pmError,"message",acTmpMsg);
-      printExceptionReportResponseJ(&pmsConf,pmError);
+      map* pmaError=createMap("code","InternalError");
+      addToMap(pmaError,"message",acTmpMsg);
+      printExceptionReportResponseJ(&pmsConf,pmaError);
+      freeMap(&pmaError);
+      free(pmaError);
       fclose(pfOfile);
       free(pcaFileName);
       free(pcaFilePath);
+      free(pcaFileUrl);
       return NULL;
     }
     if(pccFormat==NULL || strcasecmp(pccFormat,"BoundingBoxData")!=0){
@@ -3094,12 +3113,12 @@ void outputResponse(service* s,maps* request_inputs,maps* request_outputs,
   }
 
   if(res==SERVICE_ACCEPTED && vid==1){
-    map* statusInfo=createMap("Status","Accepted");
+    map* pmaStatusInfo=createMap("Status","Accepted");
     map *usid=getMapFromMaps(pmsConf,"lenv","usid");
-    addToMap(statusInfo,"JobID",usid->value);
-    printStatusInfo(pmsConf,statusInfo,(char*)"Execute");
-    freeMap(&statusInfo);
-    free(statusInfo);
+    addToMap(pmaStatusInfo,"JobID",usid->value);
+    printStatusInfo(pmsConf,pmaStatusInfo,(char*)"Execute");
+    freeMap(&pmaStatusInfo);
+    free(pmaStatusInfo);
     return;
   }
 
@@ -3310,6 +3329,8 @@ void printRawdataOutputs(maps** ppmsConf,service* s,maps* outputs){
           char *pcaFileUrl=produceFileUrl(s,pmsConf,pmsOut,NULL,itn);
           printf("%s",mime);
           printf("Content-Location: %s\r\n",pcaFileUrl);
+          if(pcaFileUrl!=NULL)
+            free(pcaFileUrl);
           itn++;
         }else{
           map *gfile=getMap(pmsOut->content,"generated_file");
@@ -3332,6 +3353,7 @@ void printRawdataOutputs(maps** ppmsConf,service* s,maps* outputs){
               setMapInMaps(pmsConf,"lenv","code","InvalidParameterValue");
               setMapInMaps(pmsConf,"lenv","message",tmpMsg);
             }
+            free(pcaBoundary);
             return ;
           }
           printf("%s",mime);
@@ -3350,6 +3372,7 @@ void printRawdataOutputs(maps** ppmsConf,service* s,maps* outputs){
       pmsOut=pmsOut->next;
     }
     printf("--%s--\r\n",pcaBoundary);
+    free(pcaBoundary);
   }
   else printRawdataOutput(ppmsConf,outputs);
 }
@@ -3420,6 +3443,7 @@ void printRawdataOutput(maps** ppmsConf,maps* outputs){
       locationUrlHeader=(char*)malloc((strlen(rootUrl->value)+strlen(location->value)+12)*sizeof(char));
       sprintf(locationUrlHeader,"%s/processes/%s",rootUrl->value,location->value);
       printf("Location: %s\r\n",locationUrlHeader);
+      free(locationUrlHeader);
     }
     printHeaders(ppmsConf);
     map* pmStatus = getMapFromMaps(pmsConf,"headers","Status");

@@ -71,6 +71,12 @@ extern "C" {
   void parseIdentifier(maps*,char*,char*,char*);
   void dumpMapsValuesToFiles(maps**,maps**);
   void runDismiss(maps*,char*);
+  void getPidNamespaceId(char*,size_t);
+  int getHostAddress(char*,size_t);
+  char* readJobPidFile(maps*,const char*);
+  void killLocalJob(const char*,const char*);
+  void addDismissInfoToLenv(maps*,const char*,const char*);
+  int removeJobArtifacts(maps*,char*);
   int isRunning(maps*,char*);
   void runGetStatus(maps**,char*,char*);
   void readFinalRes(maps*,char*,map*);

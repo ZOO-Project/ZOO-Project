@@ -151,8 +151,10 @@ int _init_sql(maps* pmsConf,const char* pccKey){
   fprintf(stderr,"Try to connect to: %s %s !\n",pccKey,pcaSqlInitString);
   fflush(stderr);  
 #endif
-  if(strncmp(pcaSqlInitString,"-1",2)==0)
+  if(strncmp(pcaSqlInitString,"-1",2)==0){
+    free(pcaSqlInitString);
     return -1;
+  }
   OGRSFDriver *poDriver = NULL;
   OGRRegisterAll();
   int iZooDsNb=0;
@@ -458,12 +460,16 @@ char* runSqlQuery(maps* pmsConf,char* query){
   int iCreated=0;
   verifyDbConnection(pmsConf,iZooDsNb,iCreated);
   // if( iZooDsNb == 0 || ppoZooDS == NULL || ppoZooDS[iZooDsNb-1]==NULL ){
-  if(execSql(pmsConf,iZooDsNb-1,query)<0)
+  if(execSql(pmsConf,iZooDsNb-1,query)<0){
+    closeIfNeeded(pmsConf,iZooDsNb,iCreated);
     return NULL;
+  }
   OGRFeature  *poFeature = NULL;
-  char *pcaTmp;
+  char *pcaTmp=NULL;
   while( (poFeature = poZooResultSet->GetNextFeature()) != NULL ){
     for( int iField = 0; iField < poFeature->GetFieldCount(); iField++ ){
+      if(pcaTmp!=NULL)
+        free(pcaTmp);
       if( poFeature->IsFieldSet( iField ) ){
         pcaTmp=zStrdup(poFeature->GetFieldAsString( iField ));
       }
@@ -554,6 +560,7 @@ int getUserId(maps* pmsConf,int iZooDsNb,map* pmSchema){
           OGRFeature::DestroyFeature( poFeature );
           int iResult=atoi(pcaTmp);
           free(pcaTmp);
+          free(pcaSqlQuery);
           cleanUpResultSet(pmsConf,iZooDsNb-1);
           closeIfNeeded(pmsConf,iZooDsNb,iCreated);
           return iResult;
@@ -578,6 +585,7 @@ int getUserId(maps* pmsConf,int iZooDsNb,map* pmSchema){
           OGRFeature::DestroyFeature( poFeature );
           int iResult=atoi(pcaTmp);
           free(pcaTmp);
+          free(pcaSqlQuery);
           cleanUpResultSet(pmsConf,iZooDsNb-1);
           closeIfNeeded(pmsConf,iZooDsNb,iCreated);
           return iResult;
@@ -587,6 +595,8 @@ int getUserId(maps* pmsConf,int iZooDsNb,map* pmSchema){
       }
       OGRFeature::DestroyFeature( poFeature );
     }
+    if(pcaSqlQuery!=NULL)
+      free(pcaSqlQuery);
     cleanUpResultSet(pmsConf,iZooDsNb-1);
     closeIfNeeded(pmsConf,iZooDsNb,iCreated);
     return 0;
@@ -769,9 +779,11 @@ char* _getStatus(maps* pmsConf,char* pcPid){
   verifyDbConnection(pmsConf,iZooDsNb,iCreated);
   execSql(pmsConf,iZooDsNb-1,pcaSqlQuery);
   OGRFeature  *poFeature = NULL;
-  const char *pccTmp;
+  const char *pccTmp = NULL;
   while( (poFeature = poZooResultSet->GetNextFeature()) != NULL ){
     for( int iField = 0; iField < poFeature->GetFieldCount(); iField++ ){
+      if(pccTmp!=NULL)
+        free((char*)pccTmp);
       if( poFeature->IsFieldSet( iField ) ){
         pccTmp=zStrdup(poFeature->GetFieldAsString( iField ));
       }
@@ -829,12 +841,17 @@ char* _getStatusField(maps* pmsConf,char* pcPid,const char* field){
     }
   }
   verifyDbConnection(pmsConf,iZooDsNb,iCreated);
-  if(execSql(pmsConf,iZooDsNb-1,pcaSqlQuery)<0)
+  if(execSql(pmsConf,iZooDsNb-1,pcaSqlQuery)<0){
+    free(pcaSqlQuery);
+    closeIfNeeded(pmsConf,iZooDsNb,iCreated);
     return NULL;
+  }
   OGRFeature  *poFeature = NULL;
-  const char *pccTmp;
+  const char *pccTmp=NULL;
   while( (poFeature = poZooResultSet->GetNextFeature()) != NULL ){
     for( int iField = 0; iField < poFeature->GetFieldCount(); iField++ ){
+      if(pccTmp!=NULL)
+        free((char*)pccTmp);
       if( poFeature->IsFieldSet( iField ) ){
         pccTmp=zStrdup(poFeature->GetFieldAsString( iField ));
       }
@@ -871,6 +888,8 @@ char* _getStatusFile(maps* pmsConf,char* pcPid){
   if(poZooResultSet!=NULL){
       while( (poFeature = poZooResultSet->GetNextFeature()) != NULL ){
         for( int iField = 0; iField < poFeature->GetFieldCount(); iField++ ){
+          if(pccTmp!=NULL)
+            free((char*)pccTmp);
           if( poFeature->IsFieldSet( iField ) ){
             pccTmp=zStrdup(poFeature->GetFieldAsString( iField ));
             iHasRes=1;
@@ -887,6 +906,179 @@ char* _getStatusFile(maps* pmsConf,char* pcPid){
   closeIfNeeded(pmsConf,iZooDsNb,iCreated);
   free(pcaSqlQuery);
   return (char*)pccTmp;
+}
+
+/**
+ * Run a query returning a single row and get the values of its fields.
+ *
+ * @param pmsConf the map containing the setting of the main.cfg file
+ * @param pccQuery the SQL query
+ * @param iNbFields the number of fields to read
+ * @param ppcaValues the array (of iNbFields elements) to store the values
+ * (to be freed, NULL for an unset field)
+ * @return 0 if a row was found, -1 otherwise
+ */
+static int fetchSingleRow(maps* pmsConf,const char* pccQuery,int iNbFields,char** ppcaValues){
+  int iZooDsNb=getCurrentId(pmsConf);
+  int iCreated=-1;
+  int iResult=-1;
+  for(int i=0;i<iNbFields;i++)
+    ppcaValues[i]=NULL;
+  verifyDbConnection(pmsConf,iZooDsNb,iCreated);
+  if(execSql(pmsConf,iZooDsNb-1,pccQuery)<0){
+    closeIfNeeded(pmsConf,iZooDsNb,iCreated);
+    return -1;
+  }
+  OGRFeature *poFeature = NULL;
+  if( poZooResultSet!=NULL && (poFeature = poZooResultSet->GetNextFeature()) != NULL ){
+    for( int iField = 0; iField < iNbFields && iField < poFeature->GetFieldCount(); iField++ ){
+      if( poFeature->IsFieldSet( iField ) )
+        ppcaValues[iField]=zStrdup(poFeature->GetFieldAsString( iField ));
+    }
+    OGRFeature::DestroyFeature( poFeature );
+    iResult=0;
+  }
+  cleanUpResultSet(pmsConf,iZooDsNb-1);
+  closeIfNeeded(pmsConf,iZooDsNb,iCreated);
+  return iResult;
+}
+
+/**
+ * Get the current time of the database server.
+ *
+ * @param pmsConf the map containing the setting of the main.cfg file
+ * @return the current time as text (to be freed), NULL in case of failure
+ */
+char* getDbCurrentTime(maps* pmsConf){
+  char* pcaValue=NULL;
+  if(fetchSingleRow(pmsConf,"SELECT now()::text;",1,&pcaValue)!=0)
+    return NULL;
+  return pcaValue;
+}
+
+/**
+ * Get the worker running a job (workers table used with AMQP).
+ *
+ * @param pmsConf the map containing the setting of the main.cfg file
+ * @param pccJobId the job identifier
+ * @param ppcaHost the host address of the ZOO-FPM running the worker (to be
+ * freed)
+ * @param piPid the PID of the worker in the PID namespace of this ZOO-FPM
+ * @return 0 if the job is running on a worker, -1 otherwise
+ */
+int getJobWorker(maps* pmsConf,const char* pccJobId,char** ppcaHost,int* piPid){
+  map *pmSchema=getMapFromMaps(pmsConf,"database","schema");
+  size_t iLength=strlen(pmSchema->value)+strlen(pccJobId)+80;
+  char *pcaSqlQuery=(char*)malloc(iLength*sizeof(char));
+  snprintf(pcaSqlQuery,iLength,
+           "SELECT host,pid FROM %s.workers WHERE uuid=$$%s$$ AND status=1;",
+           pmSchema->value,pccJobId);
+  char* apcaValues[2];
+  int iResult=fetchSingleRow(pmsConf,pcaSqlQuery,2,apcaValues);
+  free(pcaSqlQuery);
+  *ppcaHost=apcaValues[0];
+  *piPid=0;
+  if(apcaValues[1]!=NULL){
+    *piPid=atoi(apcaValues[1]);
+    free(apcaValues[1]);
+  }
+  if(iResult!=0 || *ppcaHost==NULL || *piPid<=0){
+    if(*ppcaHost!=NULL)
+      free(*ppcaHost);
+    *ppcaHost=NULL;
+    return -1;
+  }
+  return 0;
+}
+
+/**
+ * Check that the worker record of a job was created by the current ZOO-FPM.
+ *
+ * The host address of a ZOO-FPM may be reused by another one after it
+ * stopped, so a record is only trusted if it was created after the current
+ * ZOO-FPM started (both times come from the database server clock).
+ *
+ * @param pmsConf the map containing the setting of the main.cfg file
+ * @param pccJobId the job identifier
+ * @param pccHost the host address of the current ZOO-FPM
+ * @param iPid the PID of the worker
+ * @param pccSince the start time of the current ZOO-FPM (from
+ * getDbCurrentTime)
+ * @return 1 if the record matches, 0 otherwise
+ */
+int isWorkerRecordCurrent(maps* pmsConf,const char* pccJobId,const char* pccHost,int iPid,const char* pccSince){
+  map *pmSchema=getMapFromMaps(pmsConf,"database","schema");
+  size_t iLength=strlen(pmSchema->value)+strlen(pccJobId)+strlen(pccHost)+
+    strlen(pccSince)+160;
+  char *pcaSqlQuery=(char*)malloc(iLength*sizeof(char));
+  snprintf(pcaSqlQuery,iLength,
+           "SELECT count(*) FROM %s.workers WHERE uuid=$$%s$$ AND host=$$%s$$"
+           " AND pid=%d AND status=1 AND creation_time >= $$%s$$::timestamptz;",
+           pmSchema->value,pccJobId,pccHost,iPid,pccSince);
+  char* pcaValue=NULL;
+  int iResult=fetchSingleRow(pmsConf,pcaSqlQuery,1,&pcaValue);
+  free(pcaSqlQuery);
+  int iCount=0;
+  if(iResult==0 && pcaValue!=NULL)
+    iCount=atoi(pcaValue);
+  if(pcaValue!=NULL)
+    free(pcaValue);
+  return (iCount>0)?1:0;
+}
+
+/**
+ * Delete a worker reference from the database (workers table used with AMQP).
+ *
+ * @param pmsConf the map containing the setting of the main.cfg file
+ * @param pccUuid the identifier stored in the uuid column
+ */
+void removeWorker(maps* pmsConf,const char* pccUuid){
+  int iZooDsNb=getCurrentId(pmsConf);
+  int iCreated=0;
+  map *pmSchema=getMapFromMaps(pmsConf,"database","schema");
+  size_t iLength=strlen(pccUuid)+strlen(pmSchema->value)+38+1;
+  char *pcaSqlQuery=(char*)malloc(iLength*sizeof(char));
+  snprintf(pcaSqlQuery,iLength,
+           "DELETE FROM %s.workers where uuid=$$%s$$;",
+           pmSchema->value,pccUuid);
+  verifyDbConnection(pmsConf,iZooDsNb,iCreated);
+  execSql(pmsConf,iZooDsNb-1,pcaSqlQuery);
+  cleanUpResultSet(pmsConf,iZooDsNb-1);
+  closeIfNeeded(pmsConf,iZooDsNb,iCreated);
+  free(pcaSqlQuery);
+}
+
+/**
+ * Release the worker record of a job once the process running it stopped.
+ *
+ * Called by the worker after waiting for the process running the job, so
+ * that the record is removed even if this process stopped before removing
+ * it (early return, crash, killed). If this process failed, the job is
+ * marked as failed unless it was already terminated (end_time set).
+ *
+ * @param pmsConf the map containing the setting of the main.cfg file
+ * @param pccUuid the job identifier
+ * @param iFailed 1 if the process running the job failed, 0 otherwise
+ */
+void releaseJobWorker(maps* pmsConf,const char* pccUuid,int iFailed){
+  removeWorker(pmsConf,pccUuid);
+  if(iFailed==0)
+    return;
+  int iZooDsNb=getCurrentId(pmsConf);
+  int iCreated=0;
+  map *pmSchema=getMapFromMaps(pmsConf,"database","schema");
+  const char* pccMessage=_("The process running the job stopped unexpectedly");
+  size_t iLength=strlen(pccUuid)+strlen(pmSchema->value)+strlen(pccMessage)+128;
+  char *pcaSqlQuery=(char*)malloc(iLength*sizeof(char));
+  snprintf(pcaSqlQuery,iLength,
+           "UPDATE %s.services SET end_time=now(), fstate=$$Failed$$,"
+           " message=$$%s$$ WHERE uuid=$$%s$$ AND end_time IS NULL;",
+           pmSchema->value,pccMessage,pccUuid);
+  verifyDbConnection(pmsConf,iZooDsNb,iCreated);
+  execSql(pmsConf,iZooDsNb-1,pcaSqlQuery);
+  cleanUpResultSet(pmsConf,iZooDsNb-1);
+  closeIfNeeded(pmsConf,iZooDsNb,iCreated);
+  free(pcaSqlQuery);
 }
 
 /**
@@ -924,16 +1116,14 @@ void unhandleStatus(maps* pmsConf){
   map *pmSchema=getMapFromMaps(pmsConf,"database","schema");
   map *pmUsid=getMapFromMaps(pmsConf,"lenv","usid");
   map *fstate=getMapFromMaps(pmsConf,"lenv","fstate");
+  const char* pccFstate=(fstate!=NULL?fstate->value:"Failed");
   char *pcaSqlQuery=(char*)malloc((strlen(pmUsid->value)+
-				strlen(pmSchema->value)+
-				(fstate!=NULL?
-				 strlen(fstate->value):
-				 4)
-				+65+1)*sizeof(char));
+				strlen(pmSchema->value)+strlen(pccFstate)+65+1)
+        *sizeof(char));
   sprintf(pcaSqlQuery,
 	  "UPDATE %s.services set end_time=now(), fstate=$$%s$$"
 	  " where uuid=$$%s$$;",
-	  pmSchema->value,(fstate!=NULL?fstate->value:"Failed"),pmUsid->value);
+	  pmSchema->value,pccFstate,pmUsid->value);
   verifyDbConnection(pmsConf,iZooDsNb,iCreated);
   execSql(pmsConf,iZooDsNb-1,pcaSqlQuery);
   cleanUpResultSet(pmsConf,iZooDsNb-1);
@@ -962,14 +1152,19 @@ char* getStatusId(maps* pmsConf,char* pcPid){
 	  pmSchema->value,pcPid,pcaUserClause);
   free(pcaUserClause);
   verifyDbConnection(pmsConf,iZooDsNb,iCreated);
-  if(execSql(pmsConf,iZooDsNb-1,pcaSqlQuery)<0)
+  if(execSql(pmsConf,iZooDsNb-1,pcaSqlQuery)<0){
+    free(pcaSqlQuery);
+    closeIfNeeded(pmsConf,iZooDsNb,iCreated);
     return NULL;
+  }
   OGRFeature  *poFeature = NULL;
-  char *pccTmp;
+  char *pccTmp = NULL;
   int iHasRes=-1;
   while( (poFeature = poZooResultSet->GetNextFeature()) != NULL ){
     for( int iField = 0; iField < poFeature->GetFieldCount(); iField++ ){
       if( poFeature->IsFieldSet( iField ) ){
+        if(pccTmp!=NULL)
+          free((char*)pccTmp);
         pccTmp=zStrdup(poFeature->GetFieldAsString( iField ));
         iHasRes=1;
         break;

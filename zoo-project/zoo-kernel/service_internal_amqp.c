@@ -282,7 +282,7 @@ uint64_t consumer_amqp(char **msg){
 
   unsigned char *buf = (unsigned char *) envelope.message.body.bytes;
   size_t i;
-  char * tmp = (char *) malloc(envelope.message.body.len * sizeof(char*));
+  char * tmp = (char *) malloc((envelope.message.body.len + 1) * sizeof(char));
   if (tmp == NULL) {
     ZOO_ERROR("malloc failed for message size %zu", envelope.message.body.len);
     amqp_destroy_envelope(&envelope);
@@ -448,21 +448,40 @@ int wait_frame_checked(const char *pccContext, amqp_frame_t *frame) {
 /**
  * Send a message
  *
+ * @param pccMessage The message to be sent
+ * @param pccContentType The content type of the message
  * @return 0 in case of success
+ * @see send_msg_to
  */
-int send_msg(const char * msg, const char * content_type){
+int send_msg(const char * pccMessage, const char * pccContentType){
+  return send_msg_to(pccMessage,pccContentType,amqp_exchange,amqp_routingkey,0);
+}
+
+/**
+ * Send a message to a specific exchange and routing key
+ *
+ * @param pccMessage The message to be sent
+ * @param pccContentType The content type of the message
+ * @param pccExchange The exchange to send the message to
+ * @param pccRoutingKey The routing key to use
+ * @param iMandatory The mandatory flag for the message
+ * @return 0 in case of success, negative value otherwise
+ */
+int send_msg_to(const char * pccMessage, const char * pccContentType,
+                const char * pccExchange, const char * pccRoutingKey,
+                int iMandatory){
   amqp_basic_properties_t props;
   props._flags = AMQP_BASIC_CONTENT_TYPE_FLAG | AMQP_BASIC_DELIVERY_MODE_FLAG;
-  props.content_type = amqp_cstring_bytes(content_type);
+  props.content_type = amqp_cstring_bytes(pccContentType);
   props.delivery_mode = 2; /* persistent delivery mode */
   int ret = amqp_basic_publish(conn,
                                1,
-                               amqp_cstring_bytes(amqp_exchange),
-                               amqp_cstring_bytes(amqp_routingkey),
-                               0,
+                               amqp_cstring_bytes(pccExchange),
+                               amqp_cstring_bytes(pccRoutingKey),
+                               iMandatory,
                                0,
                                &props,
-                               amqp_cstring_bytes(msg));
+                               amqp_cstring_bytes(pccMessage));
   if (ret < 0){
     fprintf(stderr, " %s\n", amqp_error_string2(ret));
     ZOO_ERROR("send_msg: amqp_basic_publish failed");
@@ -485,6 +504,8 @@ int send_msg(const char * msg, const char * content_type){
     }
   else
     {
+      int iReturned=(frame.frame_type == AMQP_FRAME_METHOD &&
+                     frame.payload.method.id == AMQP_BASIC_RETURN_METHOD);
       // Read properties
       if( (wait_status = wait_frame_checked("send_msg", &frame)) < 0)
         return wait_status;
@@ -514,6 +535,11 @@ int send_msg(const char * msg, const char * content_type){
       if (frame.frame_type == AMQP_FRAME_METHOD &&
           frame.payload.method.id == AMQP_BASIC_ACK_METHOD)
         {
+          if(iReturned){
+            ZOO_WARNING("send_msg: message returned by the broker, no queue"
+                        " bound with routing key %s",pccRoutingKey);
+            return ZOO_AMQP_RETURNED;
+          }
           // Message successfully delivered
           ZOO_SUCCESS("Message successfully delivered.");
           return 0;
@@ -532,8 +558,23 @@ int send_msg(const char * msg, const char * content_type){
  * @param pmRequest the request as it has been parsed till now
  * @param pmsInpuits the inputs maps
  * @param pmsOutpuits the outputs maps
+ * @see publish_amqp_msg_to
  */
 void publish_amqp_msg(maps* pmsConf,int* eres,map* pmRequest,maps* pmsInputs,maps* pmsOututs){
+  publish_amqp_msg_to(pmsConf,eres,pmRequest,pmsInputs,pmsOututs,NULL);
+}
+
+/**
+ * Publish a message in RabbitMQ to a specific target
+ *
+ * @param pmsConf the maps pointing to the main configuration file
+ * @param eres the result status of the service
+ * @param pmRequest the request as it has been parsed till now
+ * @param pmsInputs the inputs maps
+ * @param pmsOututs the outputs maps
+ * @param pccTarget the target to publish the message to
+ */
+void publish_amqp_msg_to(maps* pmsConf,int* eres,map* pmRequest,maps* pmsInputs,maps* pmsOututs,const char* pccTarget){
   init_amqp(pmsConf);
   *eres = SERVICE_ACCEPTED;
   json_object *poMsg = json_object_new_object();
@@ -570,6 +611,7 @@ void publish_amqp_msg(maps* pmsConf,int* eres,map* pmRequest,maps* pmsInputs,map
         char* pcaKey=(char*)malloc((strlen(tmps)+6)*sizeof(char));
         sprintf(pcaKey,"main_%s",tmps);
         json_object_object_add(poMsg,pcaKey,poRequests);
+        free(pcaKey);
       }
       tmps = strtok_r (NULL, ",", &saveptr);
     }
@@ -594,13 +636,81 @@ void publish_amqp_msg(maps* pmsConf,int* eres,map* pmRequest,maps* pmsInputs,map
   }
 
   init_confirmation();
-  if ( (send_msg(json_object_to_json_string_ext(poMsg,JSON_C_TO_STRING_PLAIN),
+  if(pccTarget!=NULL){
+    char* pcaQueueName=getControlQueueName(pccTarget);
+    int iRes=send_msg_to(json_object_to_json_string_ext(poMsg,JSON_C_TO_STRING_PLAIN),
+                         "application/json","",pcaQueueName,1);
+    if(iRes!=0){
+      ZOO_WARNING("publish_amqp_msg_to: unable to deliver the message to %s (%d)",
+                  pcaQueueName,iRes);
+      *eres = SERVICE_FAILED;
+    }
+    free(pcaQueueName);
+  }
+  else if ( (send_msg(json_object_to_json_string_ext(poMsg,JSON_C_TO_STRING_PLAIN),
 		   "application/json") != 0) ){
     ZOO_ERROR("publish_amqp_msg: send_msg failed");
     *eres = SERVICE_FAILED;
   }
   close_amqp();
   json_object_put(poMsg);
+}
+
+/**
+ * Get the name of the control queue of a ZOO-FPM
+ *
+ * @param pccTarget the host name of the ZOO-FPM
+ * @return a newly allocated string "<queue>.<pccTarget>"
+ */
+char* getControlQueueName(const char* pccTarget){
+  size_t iLength=strlen(amqp_queue)+strlen(pccTarget)+2;
+  char* pcaQueueName=(char*)malloc(iLength*sizeof(char));
+  snprintf(pcaQueueName,iLength,"%s.%s",amqp_queue,pccTarget);
+  return pcaQueueName;
+}
+
+/**
+ * Declare the control queue of the current ZOO-FPM
+ *
+ * The queue (see getControlQueueName) is exclusive and auto-deleted: it
+ * exists only while the connection of the control process is open, so that
+ * a message published to a ZOO-FPM which is not running anymore is returned
+ * to the publisher. Messages are published to the default exchange, so no
+ * binding is required. The queue becomes the one consumed by init_consumer.
+ *
+ * @param pccTarget the host name of the current ZOO-FPM
+ * @return 0 in case of success, -3 otherwise
+ */
+int bind_control_queue(const char* pccTarget){
+  static char* pcaControlQueue=NULL;
+  if(pcaControlQueue!=NULL)
+    free(pcaControlQueue);
+  pcaControlQueue=getControlQueueName(pccTarget);
+  amqp_queue_declare(conn, 1, amqp_cstring_bytes(pcaControlQueue),
+                     0, 0, 1, 1, amqp_empty_table);
+  amqp_rpc_reply_t s = amqp_get_rpc_reply(conn);
+  if (s.reply_type != AMQP_RESPONSE_NORMAL){
+    ZOO_ERROR("queue_declare failed queue=%s",pcaControlQueue);
+    log_amqp_error("bind_control_queue/amqp_queue_declare", s);
+    return -3;
+  }
+  amqp_queuename=amqp_cstring_bytes(pcaControlQueue);
+  return 0;
+}
+
+/**
+ * Release the AMQP connection inherited from the parent process
+ *
+ * To be called in a child process right after fork: the connection state is
+ * freed and the socket closed in the child only, without sending any frame
+ * on the connection which is still used by the parent process.
+ */
+void release_amqp_after_fork(){
+  if (conn != NULL) {
+    amqp_destroy_connection(conn);
+    conn = NULL;
+  }
+  _socket = NULL;
 }
 
 /**

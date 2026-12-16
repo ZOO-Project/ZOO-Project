@@ -424,47 +424,52 @@ void InternetCloseHandle(HINTERNET* handle0){
   int i=0;
   if(handle0!=NULL){
     for(i=0;i<handle0->nb;i++){
-      _HINTERNET handle=handle0->ihandle[i];
-      if(handle.hasCacheFile>0){
-        fclose(handle.file);
-        zUnlink(handle.filename);
-        free(handle.filename);
+      _HINTERNET* poHandle=&handle0->ihandle[i];
+      if(poHandle->hasCacheFile>0){
+        fclose(poHandle->file);
+        zUnlink(poHandle->filename);
+        free(poHandle->filename);
+        poHandle->filename=NULL;
+        poHandle->hasCacheFile=0;
       }
       else{
-        handle.pabyData = NULL;
-        handle.nDataAlloc = handle.nDataLen = 0;
+        poHandle->pabyData = NULL;
+        poHandle->nDataAlloc = poHandle->nDataLen = 0;
       }
-      if(handle.header!=NULL){
-        curl_slist_free_all(handle.header);
-        handle.header=NULL;
+      if(poHandle->header!=NULL){
+        curl_slist_free_all(poHandle->header);
+        poHandle->header=NULL;
       }
-      if(handle.post!=NULL){
-        free(handle.post);
-        handle.post=NULL;
+      if(poHandle->post!=NULL){
+        free(poHandle->post);
+        poHandle->post=NULL;
       }
-      if(handle.url!=NULL){
-        free(handle.url);
-        handle.url=NULL;
+      if(poHandle->url!=NULL){
+        free(poHandle->url);
+        poHandle->url=NULL;
       }
-      if(handle.mimeType!=NULL){
-        free(handle.mimeType);
-        handle.mimeType=NULL;
+      if(poHandle->mimeType!=NULL){
+        free(poHandle->mimeType);
+        poHandle->mimeType=NULL;
       }
-      if(handle.cookie!=NULL){
-        free(handle.cookie);
-        handle.cookie=NULL;
+      if(poHandle->cookie!=NULL){
+        free(poHandle->cookie);
+        poHandle->cookie=NULL;
       }
-      if(handle.location!=NULL){
-        free(handle.location);
-        handle.location=NULL;
+      if(poHandle->location!=NULL){
+        free(poHandle->location);
+        poHandle->location=NULL;
       }
       if(handle0->waitingRequests[i]!=NULL){
         free(handle0->waitingRequests[i]);
         handle0->waitingRequests[i]=NULL;
       }
     }
-    if(handle0->handle)
+    handle0->nb=0;
+    if(handle0->handle){
       curl_multi_cleanup(handle0->handle);
+      handle0->handle=NULL;
+    }
     if(handle0->agent!=NULL){
       free(handle0->agent);
       handle0->agent=NULL;

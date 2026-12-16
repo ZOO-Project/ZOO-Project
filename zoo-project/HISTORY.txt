@@ -1,4 +1,21 @@
 Version 2.1.1-dev
+  * C-API additions in sqlapi: removeWorker, releaseJobWorker, 
+  getDbCurrentTime, getJobWorker, isWorkerRecordCurrent.
+  * C-API additions in service_internal_amqp: send_msg_to, getControlQueueName,
+  bind_control_queue, release_amqp_after_fork, publish_amqp_msg_to.
+  * C-API additions in server_internal: getPidNamespaceId, getHostAddress, 
+  readJobPidFile, killLocalJob, addDismissInfoToLenv, removeJobArtifacts, 
+  * Fix the getHostAddress / gethostbyname handling
+  * ZOO-FPM worker closes its AMQP connection right after the ack, removing the
+  head-of-line blocking
+  * Change Dismiss behavior: a message is sent to a single ZOO-FPM (identified
+  using the workers table) on the default exchange with the mandatory flag, 
+  worker process group killed, fallback to local cleanup + dismiss_run_id.
+  * ZOO-FPM additions: handleControlMessage, runControlLoop, 
+  forkControlProcess.
+  * Atomic write of the <usid>_lenv.cfg, temporary file and rename.
+  * Fix issue #176 runDismiss kill only pid that rely to the namespace that 
+  created it.
   * DRU security_service.py: update auth_env instead of replacing it. Following
   modifications in the ZOO-Project/charts (3428e65)
   * Async worker supervision: retry and log when fork fails, log workers

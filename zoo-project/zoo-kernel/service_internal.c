@@ -316,11 +316,12 @@ char* _getStatusFile(maps* conf,char* pid){
       fprintf(stderr,"File : %s searched : %s\n",dp->d_name,tmp);
 #endif
       if(strstr(dp->d_name,"final_")==0 && strstr(dp->d_name,tmp)!=0){
-	sprintf(fileName,"%s/%s",tmpTmap->value,dp->d_name);
-	hasFile=1;
-	break;
+        sprintf(fileName,"%s/%s",tmpTmap->value,dp->d_name);
+        hasFile=1;
+        break;
       }
     }
+    closedir(dirp);
   }
   if(hasFile>0){
     semid lockid;
@@ -328,8 +329,10 @@ char* _getStatusFile(maps* conf,char* pid){
     if(stat!=NULL){
       setMapInMaps(conf,"lenv","lid",stat);
       lockid=acquireLock(conf);
-      if(lockid<0)
+      if(lockid<0){
+        free(stat);
 	      return NULL;
+      }
     }
 
     //FILE* f0 = fopen (fileName, "r");
@@ -384,8 +387,12 @@ char* _getStatus(maps* conf,char* lid){
     if(stat!=NULL){
       setMapInMaps(conf,"lenv","lid",stat);
       lockid=acquireLock(conf);
-      if(lockid<0)
+      if(lockid<0){
+        fclose(f0);
+        free(pcaStatusFile);
+        free(stat);
         return NULL;
+      }
     }
     fseek (f0, 0, SEEK_END);
     flen = ftell (f0);
@@ -417,8 +424,10 @@ char* _getStatus(maps* conf,char* lid){
   }else{
     free(pcaStatusFile);
     char* stat=getStatusId(conf,lid);
-    if(stat!=NULL)
+    if(stat!=NULL){
       setMapInMaps(conf,"lenv","lid",stat);
+      free(stat);
+    }
     removeShmLock(conf,1);
     return NULL;
   }
@@ -467,6 +476,8 @@ int _updateStatus(maps *conf){
       lockid=acquireLock(conf);
       if(lockid<0){
         dumpMap(status);
+        free(stat);
+        free(pcaStatusFile);
         return ZOO_LOCK_ACQUIRE_FAILED;
       }
     }
@@ -483,8 +494,8 @@ int _updateStatus(maps *conf){
       unlockShm(lockid);
       free(stat);
     }
-    free(pcaStatusFile);
   }
+  free(pcaStatusFile);
 
   return 0;
 }

@@ -66,6 +66,7 @@ ARG RUN_DEPS="\
     python3-setuptools\
     pip \
     #valgrind \
+    #gdb \
     libapache2-mod-fcgid\
     libapache2-mod-auth-openidc \
     wget \

@@ -261,7 +261,9 @@ int cgiMain(){
           if(req!=NULL && req->nodeNr==1){
             addToMap(pmaRequest,"soap","true");
             for(int k=0;k < req->nodeNr;k++){
-              xmlDocSetRootElement(doc, req->nodeTab[k]);
+              xmlNodePtr xnpOldRoot = xmlDocSetRootElement(doc, req->nodeTab[k]);
+              if(xnpOldRoot!=NULL)
+                xmlFreeNode(xnpOldRoot);
               xmlChar *xmlbuff;
               int buffersize;
               xmlDocDumpFormatMemoryEnc(doc, &xmlbuff, &buffersize, "utf-8", 1);

@@ -35,6 +35,12 @@
 #define ERROR_MSG_MAX_LENGTH 1024
 #endif
 #include <signal.h>
+#ifndef WIN32
+#include <netdb.h>
+#include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#endif
 #ifdef USE_AMQP
 #include "service_internal_amqp.h"
 #include <sys/wait.h>
@@ -1024,16 +1030,18 @@ void runGetStatus(maps** ppmsConf,char* pid,char* req){
     map* statusInfo=createMap("JobID",pid);
     if(isRunning(pmsConf,pid)>0){
       if(strncasecmp(req,"GetResult",strlen(req))==0){
-	if(e_type==NULL || strncasecmp(e_type->value,"json",4)!=0)
-	  errorException (ppmsConf, _("The result for the requested JobID has not yet been generated. The service is currently running."),
-			  "ResultNotReady", pid);
-	else{
-	  setMapInMaps(pmsConf,"lenv","error","true");
-	  setMapInMaps(pmsConf,"lenv","code","ResultNotReady");
-	  setMapInMaps(pmsConf,"lenv","message",_("The result for the requested JobID has not yet been generated. The service is currently running."));
-	}
-	free(sid);
-	return;
+        if(e_type==NULL || strncasecmp(e_type->value,"json",4)!=0)
+          errorException (ppmsConf, _("The result for the requested JobID has not yet been generated. The service is currently running."),
+              "ResultNotReady", pid);
+        else{
+          setMapInMaps(pmsConf,"lenv","error","true");
+          setMapInMaps(pmsConf,"lenv","code","ResultNotReady");
+          setMapInMaps(pmsConf,"lenv","message",_("The result for the requested JobID has not yet been generated. The service is currently running."));
+        }
+        free(sid);
+        freeMap(&statusInfo);
+        free(statusInfo);
+        return;
       }
       else{
         if(strncasecmp(req,"GetStatus",strlen(req))==0){
@@ -1051,7 +1059,8 @@ void runGetStatus(maps** ppmsConf,char* pid,char* req){
             setMapInMaps(pmsConf,"lenv","Message",tmpStr0);
             free(tmpStr0);
             free(tmpStr1);
-          }
+          }else if(tmpStr!=NULL)
+            free(tmpStr);
         }
       }
     }
@@ -1154,6 +1163,8 @@ void removeSubdirectory(maps* pmsConf,char* acDirectoryName){
             setMapInMaps(pmsConf,"lenv","code","NoApplicableCode");
             setMapInMaps(pmsConf,"lenv","message",_("The job cannot be removed, a file cannot be removed"));
           }
+          free(pcaFilename);
+          closedir(poSubDir);
           return;
         }
         free(pcaFilename);
@@ -1161,6 +1172,232 @@ void removeSubdirectory(maps* pmsConf,char* acDirectoryName){
     closedir (poSubDir);
     rmdir(acDirectoryName);
   }
+}
+
+/**
+ * Get an identifier of the PID namespace of the current process.
+ *
+ * The identifier is "<hostname>|<target of /proc/self/ns/pid>" (for instance
+ * "zoofpm-0|pid:[4026532611]"). A PID stored by a process is only meaningful
+ * for a process having the same identifier: ZOO-Kernel and ZOO-FPM may run
+ * in separate containers or pods sharing the tmpPath directory. The host name
+ * distinguishes hosts having the same namespace inode number (e.g. the
+ * initial namespace), the namespace target distinguishes containers sharing
+ * the host name (e.g. hostNetwork pods). On platforms where none of them is
+ * available, pcBuffer is set to an empty string.
+ *
+ * @param pcBuffer the buffer to store the identifier
+ * @param iLength the size of pcBuffer
+ */
+void getPidNamespaceId(char* pcBuffer,size_t iLength){
+  if(pcBuffer==NULL || iLength==0)
+    return;
+  pcBuffer[0]=0;
+#ifndef WIN32
+  char acHostname[256];
+  char acNamespace[64];
+  if(gethostname(acHostname,sizeof(acHostname))!=0)
+    acHostname[0]=0;
+  acHostname[sizeof(acHostname)-1]=0;
+  ssize_t iRead=readlink("/proc/self/ns/pid",acNamespace,sizeof(acNamespace)-1);
+  if(iRead>0)
+    acNamespace[iRead]=0;
+  else
+    acNamespace[0]=0;
+  if(acHostname[0]!=0 || acNamespace[0]!=0)
+    snprintf(pcBuffer,iLength,"%s|%s",acHostname,acNamespace);
+#endif
+}
+
+/**
+ * Get the IPv4 address of the current host.
+ *
+ * The address of the host name is used when it can be resolved, otherwise
+ * the address of the first IPv4 network interface which is not a loopback
+ * one. This address is stored in the host column of the workers and servers
+ * tables (varchar(17)).
+ *
+ * @param pcBuffer the buffer to store the address
+ * @param iLength the size of pcBuffer (at least INET_ADDRSTRLEN)
+ * @return 0 in case of success, -1 otherwise (pcBuffer is set to an empty
+ * string)
+ */
+int getHostAddress(char* pcBuffer,size_t iLength){
+  if(pcBuffer==NULL || iLength==0)
+    return -1;
+  pcBuffer[0]=0;
+#ifndef WIN32
+  char acHost[256];
+  if(gethostname(acHost,sizeof(acHost))==0){
+    acHost[sizeof(acHost)-1]=0;
+    struct hostent *poHostEntry = gethostbyname(acHost);
+    if(poHostEntry!=NULL && poHostEntry->h_addrtype==AF_INET &&
+       poHostEntry->h_addr_list[0]!=NULL &&
+       inet_ntop(AF_INET,poHostEntry->h_addr_list[0],pcBuffer,iLength)!=NULL)
+      return 0;
+  }
+  struct ifaddrs *poAddresses=NULL;
+  if(getifaddrs(&poAddresses)==0){
+    for(struct ifaddrs* poCurrent=poAddresses;poCurrent!=NULL;poCurrent=poCurrent->ifa_next){
+      if(poCurrent->ifa_addr==NULL || poCurrent->ifa_addr->sa_family!=AF_INET ||
+         (poCurrent->ifa_flags & IFF_LOOPBACK))
+        continue;
+      if(inet_ntop(AF_INET,&((struct sockaddr_in*)poCurrent->ifa_addr)->sin_addr,
+                   pcBuffer,iLength)!=NULL){
+        freeifaddrs(poAddresses);
+        return 0;
+      }
+    }
+    freeifaddrs(poAddresses);
+  }
+  pcBuffer[0]=0;
+#endif
+  return -1;
+}
+
+/**
+ * Read the content of the pid file of a job.
+ *
+ * The pid file contains the PID of the process running the job and, since
+ * the PID namespace support, a second line with the PID namespace identifier
+ * returned by getPidNamespaceId.
+ *
+ * @param pmsConf the maps containing the setting of the main.cfg file
+ * @param pccJobId the job identifier
+ * @return the content of the file (to be freed) or NULL if not available
+ */
+char* readJobPidFile(maps* pmsConf,const char* pccJobId){
+  map* pmTmpPath = getMapFromMaps (pmsConf, "main", "tmpPath");
+  if(pmTmpPath==NULL || pccJobId==NULL)
+    return NULL;
+  size_t iLength=strlen(pmTmpPath->value)+strlen(pccJobId)+6;
+  char* pcaPidPath=(char*)malloc(iLength*sizeof(char));
+  snprintf(pcaPidPath,iLength,"%s/%s.pid",pmTmpPath->value,pccJobId);
+  FILE* pfPid=fopen(pcaPidPath,"r");
+  free(pcaPidPath);
+  if(pfPid==NULL)
+    return NULL;
+  fseek(pfPid,0,SEEK_END);
+  long lLength=ftell(pfPid);
+  fseek(pfPid,0,SEEK_SET);
+  if(lLength<=0){
+    fclose(pfPid);
+    return NULL;
+  }
+  char* pcaContent=(char*)malloc((lLength+1)*sizeof(char));
+  size_t iRead=fread(pcaContent,1,lLength,pfPid);
+  pcaContent[iRead]=0;
+  fclose(pfPid);
+  return pcaContent;
+}
+
+/**
+ * Kill the process running a job if it runs in the current PID namespace.
+ *
+ * @param pccJobId the job identifier
+ * @param pccPidContent the content of the pid file of the job
+ */
+void killLocalJob(const char* pccJobId,const char* pccPidContent){
+  if(pccPidContent==NULL)
+    return;
+#ifndef WIN32
+  int iJobPid=atoi(pccPidContent);
+  const char* pccNamespaceId=strchr(pccPidContent,'\n');
+  char acNamespaceId[384];
+  getPidNamespaceId(acNamespaceId,sizeof(acNamespaceId));
+  if(pccNamespaceId!=NULL && strcmp(pccNamespaceId+1,acNamespaceId)!=0)
+    ZOO_DEBUG("Job %s runs in another PID namespace (%s), not killed locally",pccJobId,pccNamespaceId+1);
+  else if(iJobPid>0)
+    kill(iJobPid,SIGKILL);
+#else
+  HANDLE myZooProcess=OpenProcess(PROCESS_ALL_ACCESS,false,atoi(pccPidContent));
+  TerminateProcess(myZooProcess,1);
+  CloseHandle(myZooProcess);
+#endif
+}
+
+/**
+ * Add the information required by the runDismiss service to the lenv section.
+ *
+ * The runDismiss service may be run by a ZOO-FPM after the files of the job
+ * have been removed, so the information it needs is sent with the message:
+ * dismiss_job_id (the job identifier), dismiss_pid_info (the content of the
+ * pid file) and dismiss_run_id (the run_id from the lenv file of the job,
+ * if any).
+ *
+ * @param pmsConf the maps containing the setting of the main.cfg file
+ * @param pccJobId the job identifier
+ * @param pccPidContent the content of the pid file of the job (may be NULL)
+ */
+void addDismissInfoToLenv(maps* pmsConf,const char* pccJobId,const char* pccPidContent){
+  setMapInMaps(pmsConf,"lenv","dismiss_job_id",pccJobId);
+  if(pccPidContent!=NULL)
+    setMapInMaps(pmsConf,"lenv","dismiss_pid_info",pccPidContent);
+  map* pmTmpPath = getMapFromMaps (pmsConf, "main", "tmpPath");
+  if(pmTmpPath==NULL)
+    return;
+  size_t iLength=strlen(pmTmpPath->value)+strlen(pccJobId)+11;
+  char* pcaLenvPath=(char*)malloc(iLength*sizeof(char));
+  snprintf(pcaLenvPath,iLength,"%s/%s_lenv.cfg",pmTmpPath->value,pccJobId);
+  maps* pmsaLenv=(maps*)malloc(MAPS_SIZE);
+  pmsaLenv->name=NULL;
+  pmsaLenv->content=NULL;
+  pmsaLenv->child=NULL;
+  pmsaLenv->next=NULL;
+  if(conf_read(pcaLenvPath,pmsaLenv)!=2){
+    map* pmRunId=getMapFromMaps(pmsaLenv,"lenv","run_id");
+    if(pmRunId!=NULL)
+      setMapInMaps(pmsConf,"lenv","dismiss_run_id",pmRunId->value);
+  }
+  freeMaps(&pmsaLenv);
+  free(pmsaLenv);
+  free(pcaLenvPath);
+}
+
+/**
+ * Remove the files and the database record of a job.
+ *
+ * @param pmsConf the maps containing the setting of the main.cfg file
+ * @param pid the job identifier
+ * @return 0 in case of success, -1 if a file cannot be removed (the error
+ * is reported in the lenv section or using errorException)
+ */
+int removeJobArtifacts(maps* pmsConf,char* pid){
+  map* r_inputs = getMapFromMaps (pmsConf, "main", "tmpPath");
+  map* e_type = getMapFromMaps (pmsConf, "main", "executionType");
+  struct dirent *dp;
+  DIR *dirp = opendir(r_inputs->value);
+  char fileName[1024];
+  if(dirp!=NULL){
+    while ((dp = readdir(dirp)) != NULL){
+      if(strstr(dp->d_name,pid)!=0){
+        zStatStruct zssStat;
+        snprintf(fileName,sizeof(fileName),"%s/%s",r_inputs->value,dp->d_name);
+        int iStat=zStat(fileName,&zssStat);
+        if(!S_ISDIR(zssStat.st_mode) && zUnlink(fileName)!=0){
+          if(e_type==NULL || strncasecmp(e_type->value,"json",4)!=0)
+            errorException (&pmsConf,
+                _("The job cannot be removed, a file cannot be removed"),
+                "NoApplicableCode", NULL);
+          else{
+            setMapInMaps(pmsConf,"lenv","error","true");
+            setMapInMaps(pmsConf,"lenv","code","NoApplicableCode");
+            setMapInMaps(pmsConf,"lenv","message",_("The job cannot be removed, a file cannot be removed"));
+          }
+          closedir(dirp);
+          return -1;
+        }
+        else{
+          removeSubdirectory(pmsConf,fileName);
+        }
+      }
+    }
+    closedir (dirp);
+  }
+#ifdef RELY_ON_DB
+  removeService(pmsConf,pid);
+#endif
+  return 0;
 }
 
 /**
@@ -1185,7 +1422,9 @@ void runDismiss(maps* pmsConf,char* pid){
     return;
   }else{
     // We should send the Dismiss request to the target host if it differs
+    char* pcaPidContent=readJobPidFile(pmsConf,pid);
 #ifdef USE_AMQP
+    int iDelegated=0;
     int eres=0;
     map* pmRequestInputs=createMap("mode","async");
     addToMap(pmRequestInputs,"Identifier","runDismiss");
@@ -1204,75 +1443,67 @@ void runDismiss(maps* pmsConf,char* pid){
     setMapInMaps(pmsInputs,"param","value",pccResult);
     setMapInMaps(pmsConf,"running_job","json",pccResult);
     setMapInMaps(pmsInputs,"param","mimeType","application/json");
-    publish_amqp_msg(pmsConf,&eres,pmRequestInputs,pmsInputs,NULL);
+    addDismissInfoToLenv(pmsConf,pid,pcaPidContent);
+    char* pcaTarget=NULL;
+#ifdef RELY_ON_DB
+    int iWorkerPid=0;
+    if(getJobWorker(pmsConf,pid,&pcaTarget,&iWorkerPid)==0){
+      for(size_t i=0;pcaTarget[i]!=0;i++)
+        if(!((pcaTarget[i]>='0' && pcaTarget[i]<='9') || pcaTarget[i]=='.')){
+          free(pcaTarget);
+          pcaTarget=NULL;
+          break;
+        }
+      if(pcaTarget!=NULL){
+        char acWorkerPid[32];
+        snprintf(acWorkerPid,sizeof(acWorkerPid),"%d",iWorkerPid);
+        setMapInMaps(pmsConf,"lenv","dismiss_worker_host",pcaTarget);
+        setMapInMaps(pmsConf,"lenv","dismiss_worker_pid",acWorkerPid);
+      }
+    }
+#endif
+    if(pcaTarget!=NULL){
+      publish_amqp_msg_to(pmsConf,&eres,pmRequestInputs,pmsInputs,NULL,pcaTarget);
+      if(eres==SERVICE_ACCEPTED){
+        ZOO_DEBUG("Dismiss request for job %s sent to %s",pid,pcaTarget);
+        iDelegated=1;
+      }else
+        ZOO_WARNING("Unable to send the dismiss request for job %s to %s, remove it locally",pid,pcaTarget);
+      free(pcaTarget);
+    }
+    if(iDelegated==0)
+      publish_amqp_msg(pmsConf,&eres,pmRequestInputs,pmsInputs,NULL);
     freeMaps(&pmsInputs);
     free(pmsInputs);
     freeMap(&pmRequestInputs);
     free(pmRequestInputs);
+    json_object_put(pjoStatus);
+    if(iDelegated==0){
 #endif
-    char* fbkpid =
-      (char *)
-      malloc ((strlen (r_inputs->value) + strlen (pid) + 7) * sizeof (char));
-    sprintf (fbkpid, "%s/%s.pid", r_inputs->value, pid);
-    FILE* f0 = fopen (fbkpid, "r");
-    if(f0!=NULL){
-      long flen;
-      char *fcontent;
-      fseek (f0, 0, SEEK_END);
-      flen = ftell (f0);
-      fseek (f0, 0, SEEK_SET);
-      fcontent = (char *) malloc ((flen + 1) * sizeof (char));
-      ssize_t sLength = fread(fcontent,flen,1,f0);
-      fcontent[flen]=0;
-      fclose(f0);
-#ifndef WIN32
-      kill(atoi(fcontent),SIGKILL);
-#else
-      HANDLE myZooProcess=OpenProcess(PROCESS_ALL_ACCESS,false,atoi(fcontent));
-      TerminateProcess(myZooProcess,1);
-      CloseHandle(myZooProcess);
-#endif
-      free(fcontent);
-    }
-    free(fbkpid);
-    struct dirent *dp;
-    DIR *dirp = opendir(r_inputs->value);
-    char fileName[1024];
-    int hasFile=-1;
-    if(dirp!=NULL){
-      while ((dp = readdir(dirp)) != NULL){
-        if(strstr(dp->d_name,pid)!=0){
-          zStatStruct zssStat;
-          sprintf(fileName,"%s/%s",r_inputs->value,dp->d_name);
-          int iStat=zStat(fileName,&zssStat);
-          if(!S_ISDIR(zssStat.st_mode) && zUnlink(fileName)!=0){
-            if(e_type==NULL || strncasecmp(e_type->value,"json",4)!=0)
-              errorException (&pmsConf,
-                  _("The job cannot be removed, a file cannot be removed"),
-                  "NoApplicableCode", NULL);
-            else{
-              setMapInMaps(pmsConf,"lenv","error","true");
-              setMapInMaps(pmsConf,"lenv","code","NoApplicableCode");
-              setMapInMaps(pmsConf,"lenv","message",_("The job cannot be removed, a file cannot be removed"));
-            }
-            return;
-          }
-          else{
-            removeSubdirectory(pmsConf,fileName);
-          }
-        }
+      killLocalJob(pid,pcaPidContent);
+      if(removeJobArtifacts(pmsConf,pid)!=0){
+        if(pcaPidContent!=NULL)
+          free(pcaPidContent);
+        free(sid);
+        return;
       }
-      closedir (dirp);
-    }
+#ifdef USE_AMQP
 #ifdef RELY_ON_DB
-    removeService(pmsConf,pid);
+      removeWorker(pmsConf,pid);
 #endif
+    }
+#endif
+    if(pcaPidContent!=NULL){
+      free(pcaPidContent);
+    }
     if(e_type==NULL || strncasecmp(e_type->value,"json",4)!=0){
       map* statusInfo=createMap("JobID",pid);
       addToMap(statusInfo,"Status","Dismissed");
       printStatusInfo(pmsConf,statusInfo,(char*)"Dismiss");
+      freeMap(&statusInfo);
       free(statusInfo);
     }
+    free(sid);
   }
   return;
 }
@@ -1336,6 +1567,7 @@ int createRegistry (maps* m,registry ** r, char *reg_dir)
     if(dirp1==NULL){
       setMapInMaps(m,"lenv","message",_("Unable to open the registry directory."));
       setMapInMaps(m,"lenv","type","InternalError");
+      free(pcaRegistryPath);
       return -1;
     }
     struct dirent *dp1;
@@ -1350,14 +1582,19 @@ int createRegistry (maps* m,registry ** r, char *reg_dir)
         sprintf (pcaFilePath, "%s/%s", pcaRegistryPath, dp1->d_name);
         char *tmpsn = zStrdup (dp1->d_name);
         tmpsn[strlen (tmpsn) - 5] = 0;
-        service* s1 = (service *) malloc (SERVICE_SIZE);
+        service* s1 = createService();
         if (s1 == NULL){
           setMapInMaps(m,"lenv","message",_("Unable to allocate memory."));
           setMapInMaps(m,"lenv","type","InternalError");
+          free(pcaFilePath);
+          free(tmpsn);
+          closedir(dirp1);
+          free(pcaRegistryPath);
           return -2;
         }
         t = readServiceFile (m, pcaFilePath, &s1, tmpsn);
         free (tmpsn);
+        free (pcaFilePath);
         if (t < 0){
           map *tmp00 = getMapFromMaps (m, "lenv", "message");
           char tmp01[1024];
@@ -1369,6 +1606,10 @@ int createRegistry (maps* m,registry ** r, char *reg_dir)
               dp1->d_name);
           setMapInMaps(m,"lenv","message",tmp01);
           setMapInMaps(m,"lenv","type","InternalError");
+          freeService(&s1);
+          free(s1);
+          closedir(dirp1);
+          free(pcaRegistryPath);
           return -1;
         }
         if(strncasecmp(registryKeys[i],"implementation",14)==0){

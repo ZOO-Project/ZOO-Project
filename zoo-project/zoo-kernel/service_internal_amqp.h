@@ -28,6 +28,12 @@
 #include "service.h"
 #include <stdint.h>
 
+/**
+ * Value returned by send_msg_to when a mandatory message was returned by the
+ * broker because no queue is bound with its routing key
+ */
+#define ZOO_AMQP_RETURNED 1
+
 #ifndef AMQP_HEARTBEAT_SECONDS
 #define AMQP_HEARTBEAT_SECONDS 30
 #endif
@@ -39,8 +45,13 @@ int init_confirmation();
 int init_consumer();
 uint64_t consumer_amqp(char ** m);
 int send_msg(const char * msg, const char * content_type);
+int send_msg_to(const char * msg, const char * content_type, const char * pccExchange, const char * pccRoutingKey, int iMandatory);
+char* getControlQueueName(const char* pccTarget);
+int bind_control_queue(const char* pccTarget);
+void release_amqp_after_fork();
 int close_amqp();
 int consumer_ack_amqp(uint64_t delivery_tag);
 void publish_amqp_msg(maps*,int*,map*,maps*,maps*);
+void publish_amqp_msg_to(maps*,int*,map*,maps*,maps*,const char*);
 
 #endif

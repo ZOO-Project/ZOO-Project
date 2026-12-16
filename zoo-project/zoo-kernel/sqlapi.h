@@ -74,6 +74,11 @@ extern "C" {
   ZOO_DLL_EXPORT int isRunning(maps*,char*);
   ZOO_DLL_EXPORT char* getStatusId(maps*,char*);
   ZOO_DLL_EXPORT void removeService(maps*,char*);
+  ZOO_DLL_EXPORT void removeWorker(maps*,const char*);
+  ZOO_DLL_EXPORT void releaseJobWorker(maps*,const char*,int);
+  ZOO_DLL_EXPORT char* getDbCurrentTime(maps*);
+  ZOO_DLL_EXPORT int getJobWorker(maps*,const char*,char**,int*);
+  ZOO_DLL_EXPORT int isWorkerRecordCurrent(maps*,const char*,const char*,int,const char*);
   ZOO_DLL_EXPORT void end_sql();
   ZOO_DLL_EXPORT void filterJobByUser(maps*,char**,char*);
 #endif

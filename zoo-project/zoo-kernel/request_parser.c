@@ -673,8 +673,9 @@ int xmlParseInputs(maps** pmsConf,service* s,maps** request_output,xmlDocPtr doc
                         ("Unable to allocate memory"),
                         "InternalError", NULL);
             }
-            xmlFree (val);
           }
+          if(val!=NULL)
+            xmlFree(val);
         }
         // Title, Asbtract
         if (xmlStrncasecmp
@@ -701,18 +702,25 @@ int xmlParseInputs(maps** pmsConf,service* s,maps** request_output,xmlDocPtr doc
           const char* pccXPathFormat="/*/*[local-name()='Input' and @id='%s']/*[local-name()='Input']";
           size_t iXPathLength=strlen(pccXPathFormat)+strlen(tmpmaps->name)+1;
           char *xpathExpr=(char*)malloc(iXPathLength);
-          if(xpathExpr==NULL)
+          if(xpathExpr==NULL){
+            freeMaps(&tmpmaps);
+            free(tmpmaps);
             return errorException (pmsConf,
                       _("Unable to allocate memory"),
                       "InternalError", NULL);
+          }
           snprintf(xpathExpr,iXPathLength,pccXPathFormat,tmpmaps->name);
           xmlXPathObjectPtr tmpsptr = extractFromDoc (doc, xpathExpr);
           free(xpathExpr);
           xmlNodeSet *tmps = tmpsptr->nodesetval;
           if(tmps!=NULL){
             maps* request_output1=NULL;
-            if(xmlParseInputs(pmsConf,s,&request_output1,doc,tmps,hInternet)<0)
+            if(xmlParseInputs(pmsConf,s,&request_output1,doc,tmps,hInternet)<0){
+              xmlXPathFreeObject(tmpsptr);
+              freeMaps(&tmpmaps);
+              free(tmpmaps);
               return -1;
+            }
             if(tmpmaps->child==NULL)
               tmpmaps->child=dupMaps(&request_output1);
             else
@@ -720,6 +728,7 @@ int xmlParseInputs(maps** pmsConf,service* s,maps** request_output,xmlDocPtr doc
             freeMaps(&request_output1);
             free(request_output1);
           }
+          xmlXPathFreeObject(tmpsptr);
           while(cur2->next!=NULL)
             cur2=cur2->next;
         }
@@ -865,6 +874,10 @@ int xmlParseInputs(maps** pmsConf,service* s,maps** request_output,xmlDocPtr doc
                   if(cur4 != NULL) {
                     xmlDocPtr bdoc =
                       xmlNewDoc (BAD_CAST "1.0");
+                    if(doc->dict!=NULL){
+                      bdoc->dict=doc->dict;
+                      xmlDictReference(bdoc->dict);
+                    }
                     bdoc->encoding =
                       xmlCharStrdup ("UTF-8");
                     xmlDocSetRootElement (bdoc, cur4);
@@ -900,6 +913,7 @@ int xmlParseInputs(maps** pmsConf,service* s,maps** request_output,xmlDocPtr doc
                       }
                       xmlFree (btmps);
                       free (tmp);
+                      xmlFreeDoc (bdoc);
                       break;
                     }
                   }
@@ -1134,6 +1148,10 @@ int xmlParseInputs(maps** pmsConf,service* s,maps** request_output,xmlDocPtr doc
                    || strncasecmp (ltmp->value,
                            "text/xml", 8) == 0))) {
                   xmlDocPtr doc1 = xmlNewDoc (BAD_CAST "1.0");
+                  if(doc->dict!=NULL){
+                    doc1->dict=doc->dict;
+                    xmlDictReference(doc1->dict);
+                  }
                   int buffersize;
                   xmlNodePtr cur5 = cur4->children;
                   while (cur5 != NULL
@@ -1158,6 +1176,7 @@ int xmlParseInputs(maps** pmsConf,service* s,maps** request_output,xmlDocPtr doc
                       xmlFreeDoc (doc2);
                     }
                   }
+                  xmlFreeDoc (doc1);
                   addIntToMap (tmpmaps->content, "size", buffersize);
                 }else{
                 if(xmlStrcasecmp
@@ -1182,6 +1201,10 @@ int xmlParseInputs(maps** pmsConf,service* s,maps** request_output,xmlDocPtr doc
                   && cur5->type != XML_CDATA_SECTION_NODE
                   && cur5->type != XML_TEXT_NODE) {
                     xmlDocPtr doc1 = xmlNewDoc (BAD_CAST "1.0");
+                    if(doc->dict!=NULL){
+                      doc1->dict=doc->dict;
+                      xmlDictReference(doc1->dict);
+                    }
                     int buffersize;
                     xmlDocSetRootElement (doc1, cur5);
                     xmlDocDumpFormatMemoryEnc (doc1, &mv,
@@ -1189,6 +1212,7 @@ int xmlParseInputs(maps** pmsConf,service* s,maps** request_output,xmlDocPtr doc
                                   "utf-8", 0);
                     addIntToMap (tmpmaps->content, "size",
                             buffersize);
+                    xmlFreeDoc (doc1);
                   }
                   else if (cur5 != NULL){
                     map* handleText=getMapFromMaps(*pmsConf,"main","handleText");
@@ -1525,10 +1549,10 @@ int xmlParseOutputs(maps** pmsConf,map** request_inputs,maps** request_output,xm
             free(tmpmaps->name);
             tmpmaps->name = zStrdup ((char *) val);
             if (tmpmaps->content == NULL) {
-              tmpmaps->content = createMap("Identifier", zStrdup ((char *) val));
+              tmpmaps->content = createMap("Identifier", (char *) val);
             }
             else {
-              addToMap(tmpmaps->content, "Identifier", zStrdup ((char *) val));
+              addToMap(tmpmaps->content, "Identifier", (char *) val);
             }
 
             map* tt = getMap (*request_inputs, "ResponseDocument");
@@ -2086,6 +2110,8 @@ void checkValidValue(map* request,map** res,const char* toCheck,const char** ava
         setMapArray(lres,"locator",length,locator);
         setMapArray(lres,"code",length,code);
       }
+      free(message);
+      free(vvalues);
     }
   }
   if(lres!=NULL){

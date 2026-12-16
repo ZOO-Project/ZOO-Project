@@ -173,8 +173,11 @@ int storeMd5(char* file){
   storage[strlen(storage)-2]='m';
   storage[strlen(storage)-1]='d';
   FILE* fo=fopen(storage,"w+");
-  if(fo==NULL)
+  if(fo==NULL){
+    free(md5fstr);
+    free(storage);
     return 1;
+  }
   fwrite(md5fstr,sizeof(char),strlen(md5fstr),fo);
   free(md5fstr);
   free(storage);
@@ -231,13 +234,20 @@ void cacheFile(maps* pmsConf,char* request,char* mimeType,int length,char* filen
 	      fprintf (stderr, "Failed to open %s for writing\n",fname);
 #endif
 	      unlockFile(pmsConf,lck);
-	      return;
+        if(fi!=NULL)
+          fclose(fi);
+        free(md5str);
+        free(fname);
+        return;
       }
       if(fi==NULL){
 #ifdef DEBUG
 	      fprintf (stderr, "Failed to open %s for reading\n",filename);
 #endif
         unlockFile(pmsConf,lck);
+        fclose(fo);
+        free(md5str);
+        free(fname);
         return;
       }
       memset(contentr,0,4096);
@@ -269,9 +279,8 @@ void cacheFile(maps* pmsConf,char* request,char* mimeType,int length,char* filen
       fwrite(origin,sizeof(char),strlen(origin),fo);
       fclose(fo);
 
-      free(md5str);
-
     }
+    free(md5str);
     free(fname);
   }
 }
@@ -311,6 +320,8 @@ void addToCache(maps* pmsConf,char* request,char* content,char* mimeType,int len
 #endif
         filepath = NULL;
         unlockFile(pmsConf,lck);
+        free(md5str);
+        free(fname);
         return;
       }
       fwrite(content,sizeof(char),length,fo);
@@ -337,10 +348,9 @@ void addToCache(maps* pmsConf,char* request,char* content,char* mimeType,int len
 #endif
       fwrite(origin,sizeof(char),strlen(origin),fo);
       fclose(fo);
-
-      free(md5str);
-      free(fname);
     }
+    free(md5str);
+    free(fname);
   }
   else {
     filepath = NULL;
@@ -453,7 +463,7 @@ int readCurrentInput(maps** ppmsConf,maps** in,int* index,HINTERNET* hInternet,m
     shouldClean=1;
   }
   for(int i=0;i<atoi(length->value);i++){
-    char* pcaFileContent;
+    char* pcaFileContent=NULL;
     char *mimeType=NULL;
     int fsize=0;
     char acOriginalName[20];
@@ -552,6 +562,7 @@ int readCurrentInput(maps** ppmsConf,maps** in,int* index,HINTERNET* hInternet,m
               break;
             pcToken=strtok_r(NULL,",",&pcSavePtr);
           }
+          free(pcaTmp);
         }
         if(hInternet->ihandle[*index].code!=200 && !bCodes){
           const char *error_rep_str=_("Unable to download the file for the input <%s>, response code was : %d.");
@@ -570,6 +581,10 @@ int readCurrentInput(maps** ppmsConf,maps** in,int* index,HINTERNET* hInternet,m
             setMapArray(*error,"locator",nb,content->name);
             setMapArray(*error,"code",nb,"InvalidParameterValue");
           }
+          free(error_msg);
+          if(pcaFileContent!=NULL)
+            free(pcaFileContent);
+          free(mimeType);
           return -1;
         }
 	
@@ -604,6 +619,7 @@ int readCurrentInput(maps** ppmsConf,maps** in,int* index,HINTERNET* hInternet,m
           char* fname=(char*)malloc(sizeof(char)*(strlen(tmp->value)+strlen(md5str)+6));
           sprintf(fname,"%s/%s.zca",tmp->value,md5str);
           addToMap((*in)->content,acCName,fname);
+          free(md5str);
           free(fname);
         }
         addToMap((*in)->content,acSName,ltmp1);
@@ -615,10 +631,17 @@ int readCurrentInput(maps** ppmsConf,maps** in,int* index,HINTERNET* hInternet,m
           if(memUse==NULL || strcasecmp(memUse->value,"load")==0){
             addToCache(*ppmsConf,request,pcaFileContent,mimeType,fsize, NULL, 0);
             free(pcaFileContent);
+            pcaFileContent=NULL;
           }else{
             addToMap((*in)->content,acFile,"true");
             cacheFile(*ppmsConf,request,mimeType,fsize,hInternet->ihandle[*index].filename);
           }
+        else
+          free(cached);
+        if(pcaFileContent!=NULL){
+          free(pcaFileContent);
+          pcaFileContent=NULL;
+        }
         free(mimeType);
         free(request);
         (*index)++;

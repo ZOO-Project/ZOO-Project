@@ -176,13 +176,18 @@ def runDismiss(conf,inputs,outputs):
     zoo.info(f"runDismiss {str(conf['lenv'])}!")
     try:
         import configparser
+        run_id = None
         lenv_path=os.path.join(
             conf["main"]["tmpPath"],
             f"{conf['lenv']['gs_usid']}_lenv.cfg"
             )
         config=configparser.ConfigParser()
         config.read(lenv_path)
-        if "run_id" in config["lenv"]:
+        if "lenv" in config and "run_id" in config["lenv"]:
+                run_id = config["lenv"]["run_id"]
+        elif "dismiss_run_id" in conf["lenv"]:
+            run_id = conf["lenv"]["dismiss_run_id"]
+        if run_id is not None:
             from zoo_wes_runner import ZooWESRunner
             wes=ZooWESRunner(
                 cwl=None,
@@ -191,7 +196,7 @@ def runDismiss(conf,inputs,outputs):
                 outputs=outputs,
                 execution_handler=None,
             )
-            conf["lenv"]["run_id"]=config["lenv"]["run_id"]
+            conf["lenv"]["run_id"]=run_id
             wes.dismiss()
             return zoo.SERVICE_SUCCEEDED
     except Exception as e:

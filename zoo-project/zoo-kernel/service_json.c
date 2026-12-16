@@ -57,16 +57,20 @@ extern "C" {
     json_object_object_foreach(pjoObj, pcKey, pjoVal) { /*Passing through every object element*/
       json_object* pjoInput=NULL;
       if(json_object_object_get_ex(pjoObj, pcKey, &pjoInput)!=FALSE){
-        map* pmTmp=jsonToMap(pjoInput);
+        map* pmaTmp=jsonToMap(pjoInput);
         if(pmsRes==NULL){
           pmsRes=createMaps(pcKey);
-          addMapToMap(&(pmsRes->content),pmTmp);
+          addMapToMap(&(pmsRes->content),pmaTmp);
         }else{
           maps *pmsTmpRes=createMaps(pcKey);
-          addMapToMap(&(pmsTmpRes->content),pmTmp);
+          addMapToMap(&(pmsTmpRes->content),pmaTmp);
           addMapsToMaps(&pmsRes,pmsTmpRes);
           freeMaps(&pmsTmpRes);
           free(pmsTmpRes);
+        }
+        if(pmaTmp!=NULL){
+          freeMap(&pmaTmp);
+          free(pmaTmp);
         }
       }
     }
@@ -806,13 +810,14 @@ extern "C" {
    */
   void printJMetadata(maps* pmsConf,map* meta,json_object* doc){
     map* cmeta=meta;
-    json_object* carr=json_object_new_array();
+    json_object* carr=NULL;
     int hasElement=-1;
     int hasKey=-1;
     int iCnt=0;
     int iLen=1;
     if(cmeta==NULL)
       return;
+    carr=json_object_new_array();
     map* pmLength=getMap(cmeta,"length");
     if(pmLength!=NULL)
       iLen=atoi(pmLength->value);
@@ -848,6 +853,7 @@ extern "C" {
             char* pcaELength=(char*)malloc(25*sizeof(char));
             sprintf(pcaELength,"%s_elength",pcaPrefix);
             map* pmELength=getMap(cmeta,pcaELength);
+            free(pcaELength);
             int iELength=1;
             if(pmELength!=NULL){
               iELength=atoi(pmELength->value);
@@ -884,15 +890,15 @@ extern "C" {
                 int iCnt2=0;
                 for(;iCnt2<iLength1;iCnt2++){
                   int iCnt3=0;
-                  char* pcaNameValue[2];
+                  char* pcaNameValue[2]={NULL,NULL};
                   for(;iCnt3<2;iCnt3++){
                     char* pcaName=(char*)malloc(20*sizeof(char));
                     sprintf(pcaName,"%s_%s",pcaPrefix,apcFields[iCnt3]);
                     map* pmRole=getMapArray(meta,pcaName,iCnt2);
                     if(pmRole!=NULL){
                       pcaNameValue[iCnt3]=zStrdup(pmRole->value);
-                      free(pcaName);
                     }
+                    free(pcaName);
                   }
                   if(pcaNameValue[0]!=NULL && pcaNameValue[1]!=NULL){
                     if(pcaNameValue[1][0]=='{' || pcaNameValue[1][0]=='['){
@@ -933,6 +939,8 @@ extern "C" {
       }
       if(pjoMeta!=NULL && hasKey>=0)
         json_object_array_add(carr,pjoMeta);
+      else
+        json_object_put(pjoMeta);
     }
     if(hasElement>=0){
       json_object_object_add(doc,"metadata",carr);
@@ -991,9 +999,10 @@ extern "C" {
             map* pmSize=getMap(peInput->content,"maximumMegabytes");
             printComplexHref(pmsConf,peInput,pjoProp1,false,pmSize);
             printFormatJ(pmsConf,peInput->defaults,pjoProp0,true,pmSize);
-            json_object* pjoPredefinedSchema=json_object_new_object();
             map* pmTmp=getMap(peInput->defaults->content,"dataFormat");
             if(pmTmp!=NULL && getDefinitionFromSchemas(pmsConf,pmTmp->value,pjoInput)>0){
+              json_object_put(pjoProp0);
+              json_object_put(pjoProp1);
               json_object_put(pjoSchema);
             }else{
               json_object* pjoSchemaPart=json_object_new_array();
@@ -1092,16 +1101,16 @@ extern "C" {
     json_object* doc=(json_object*) doc0;
     json_object* nc=(json_object*) nc0;
     json_object *pjoRes;
-    if(doc!=NULL)
-      pjoRes=json_object_new_object();
-    else
-      pjoRes=(json_object*) nc0;
 #ifdef DRU_ENABLED
     if(serviceIsDRU(pmsConf,serv->name))
       return;
 #endif
     if(serviceIsFilter(pmsConf,serv->name))
       return;
+    if(doc!=NULL)
+      pjoRes=json_object_new_object();
+    else
+      pjoRes=(json_object*) nc0;
     map* pmValidators=getMapFromMaps(pmsConf,"lenv","processValidators");
     if(doc==NULL || (pmValidators!=NULL && strncasecmp(pmValidators->value,"true",4)==0)){
       map* pmUpdatedAt=getMap(serv->content,"updated_at");
@@ -1883,12 +1892,14 @@ extern "C" {
           }
         }else{
           if(strcmp(ioType,"input")==0){
-            map* error=createMap("code","BadRequest");
+            map* pmError=createMap("code","BadRequest");
             char tmpS1[1024];
             sprintf(tmpS1,_("Issue with input %s"),cio->name);
-            addToMap(error,"message",tmpS1);
+            addToMap(pmError,"message",tmpS1);
             setMapInMaps(pmsConf,"lenv","status_code","400 Bad Request");
-            printExceptionReportResponseJ(&pmsConf,error);
+            printExceptionReportResponseJ(&pmsConf,pmError);
+            freeMap(&pmError);
+            free(pmError);
             return;
           }
         }
@@ -2000,10 +2011,12 @@ extern "C" {
           parseJIOSingle(pmsConf,ioElements,ioMaps,ioType,pcKey,pjoVal);
         }
       }else{
-        map* error=createMap("code","BadRequest");
-        addToMap(error,"message",_("Wrong type used for inputs"));
+        map* pmError=createMap("code","BadRequest");
+        addToMap(pmError,"message",_("Wrong type used for inputs"));
         setMapInMaps(pmsConf,"lenv","status_code","400 Bad Request");
-        printExceptionReportResponseJ(&pmsConf,error);
+        printExceptionReportResponseJ(&pmsConf,pmError);
+        freeMap(&pmError);
+        free(pmError);
         return;
       }
     }else{
@@ -2210,9 +2223,11 @@ extern "C" {
           char* pcaLenvPath=(char*)malloc((strlen(pccPid)+strlen(pmTmpPath->value)+7)*sizeof(char));
           sprintf(pcaLenvPath,"%s/%s.json",pmTmpPath->value,pccPid);
           int iStat=zStat(pcaLenvPath, &zssLenv_status);
-          if(iStat!=0)
-            return false;
           free(pcaLenvPath);
+          if(iStat!=0){
+            free(pcaSidPath);
+            return false;
+          }
           // Use difftime to get elapsed seconds
           double ulElapsedSeconds=0;
           if(zssLenv_status.st_mtime!=zssSid_status.st_mtime){
@@ -2223,6 +2238,7 @@ extern "C" {
           if(pmMaxDate!=NULL)
             iMax=atoi(pmMaxDate->value);
           if(iMax<ulElapsedSeconds || iMin>ulElapsedSeconds){
+            free(pcaSidPath);
             return false;
           }
         }
@@ -2252,9 +2268,11 @@ extern "C" {
           free(pcaDecodedValue);
           if((baLimits[0] && zssSid_status.st_mtime<mktime(&tmaLimits[0])) ||
             (baLimits[1] && zssSid_status.st_mtime>mktime(&tmaLimits[1]))){
+            free(pcaSidPath);
             return false;
           }
         }
+        free(pcaSidPath);
         return true;
       }
     }else
@@ -2340,7 +2358,7 @@ extern "C" {
               pmTmp=getMapFromMaps(pmsaLenv,"lenv","usid");
               if(pmTmp!=NULL){
                 pmaUsid=createMap("value",pmTmp->value);
-                addToMap(pmaPid,"toRemove","true");
+                addToMap(pmaUsid,"toRemove","true");
               }
               freeMaps(&pmsaLenv);
               free(pmsaLenv);
@@ -2827,10 +2845,18 @@ extern "C" {
                   if (jerr != json_tokener_success) {
                     fprintf(stderr, "Error: %s\n", json_tokener_error_desc(jerr));
                     json_tokener_free(tok);
+                    json_object_put(jobj);
+                    json_object_put(pjoRes3);
+                    json_object_put(res1);
+                    json_object_put(eres);
                     return eres1;
                   }
                   if (tok->char_offset < slen){
                     json_tokener_free(tok);
+                    json_object_put(jobj);
+                    json_object_put(eres);
+                    json_object_put(res1);
+                    json_object_put(pjoRes3);
                     return eres1;
                   }
                   json_tokener_free(tok);
@@ -2874,27 +2900,42 @@ extern "C" {
                       jobj = json_tokener_parse_ex(tok, mystring, slen);
                     } while ((jerr = json_tokener_get_error(tok)) == json_tokener_continue);
                     if (jerr != json_tokener_success) {
-                      map* pamError=createMap("code","InvalidParameterValue");
+                      map* pmaError=createMap("code","InvalidParameterValue");
                       const char* pcTmpErr=json_tokener_error_desc(jerr);
                       const char* pccErr=_("ZOO-Kernel cannot parse your POST data: %s");
                       char* pcaMessage=(char*)malloc((strlen(pcTmpErr)+strlen(pccErr)+1)*sizeof(char));
                       sprintf(pcaMessage,pccErr,pcTmpErr);
-                      addToMap(pamError,"message",pcaMessage);
-                      printExceptionReportResponseJ(&conf,pamError);
+                      addToMap(pmaError,"message",pcaMessage);
+                      printExceptionReportResponseJ(&conf,pmaError);
                       fprintf(stderr, "Error: %s\n", json_tokener_error_desc(jerr));
                       json_tokener_free(tok);
+                      free(pcaMessage);
+                      freeMap(&pmaError);
+                      free(pmaError);
+                      json_object_put(pjoRes3);
+                      json_object_put(res1);
+                      json_object_put(eres);
+                      json_object_put(eres1);
                       return NULL;
                     }
                     if (tok->char_offset < slen){
-                      map* pamError=createMap("code","InvalidParameterValue");
+                      map* pmaError=createMap("code","InvalidParameterValue");
                       const char* pcTmpErr="None";
                       const char* pccErr=_("ZOO-Kernel cannot parse your POST data: %s");
                       char* pcaMessage=(char*)malloc((strlen(pcTmpErr)+strlen(pccErr)+1)*sizeof(char));
                       sprintf(pcaMessage,pccErr,pcTmpErr);
-                      addToMap(pamError,"message",pcaMessage);
-                      printExceptionReportResponseJ(&conf,pamError);
+                      addToMap(pmaError,"message",pcaMessage);
+                      printExceptionReportResponseJ(&conf,pmaError);
                       fprintf(stderr, "Error: %s\n", json_tokener_error_desc(jerr));
                       json_tokener_free(tok);
+                      free(pcaMessage);
+                      freeMap(&pmaError);
+                      free(pmaError);
+                      json_object_put(jobj);
+                      json_object_put(pjoRes3);
+                      json_object_put(res1);
+                      json_object_put(eres);
+                      json_object_put(eres1);
                       return NULL;
                     }
                     json_tokener_free(tok);
@@ -2989,6 +3030,8 @@ extern "C" {
           if(pmTmp1!=NULL && getMapFromMaps(conf,"oas","noformat")==NULL){
             if(pmTmp1!=NULL && strstr(pmTmp1->value,"json")==NULL)
               json_object_object_add(res1,"format",pjoRes3);
+            else
+              json_object_put(pjoRes3);
           }
           else
             json_object_put(pjoRes3);
@@ -3004,8 +3047,13 @@ extern "C" {
                   eres=json_object_new_object();
                 outputSingleJsonLiteralData(conf,resu,eres,resu->name,tmpMap->value);
               }
+              json_object_put(res1);
             }
           }
+        }
+        else{
+          json_object_put(pjoRes3);
+          json_object_put(res1);
         }
         resu=resu->next;
       }
@@ -3042,6 +3090,7 @@ extern "C" {
       } else{
         setMapInMaps(conf,"headers","Status","500 Issue running your service");
       }
+      json_object_put(eres1);
       return eres;
     }
   }
@@ -3492,21 +3541,25 @@ extern "C" {
       json_object_object_add(pjoRes,statusFields[2],json_object_new_string(pcaTime));
       json_object_object_add(pjoRes,statusFields[3],json_object_new_string(pcaTime));
       if(iStatus==SERVICE_SUCCEEDED || iStatus==SERVICE_FAILED){
-        char* pcaStatusPath=(char*)malloc((strlen(pmSessId->value)+strlen(pmTmpPath->value)+6)*sizeof(char));
+        char* pcaStatusPath=(char*)malloc((strlen(pmSessId->value)+strlen(pmTmpPath->value)+7)*sizeof(char));
         sprintf(pcaStatusPath,"%s/%s.json",pmTmpPath->value,pmSessId->value);
         zStatStruct zssStatus_status;
         int iS2=zStat(pcaStatusPath, &zssStatus_status);
         st_Time=strftime(pcaTime,TIME_SIZE, zDateFormat, localtime(&zssStatus_status.st_mtime) );
         json_object_object_add(pjoRes,statusFields[4],json_object_new_string(pcaTime));
         json_object_object_add(pjoRes,statusFields[5],json_object_new_string(pcaTime));
+        free(pcaStatusPath);
       }else{
         st_Time=strftime(pcaTime,TIME_SIZE, zDateFormat, localtime(&zssLenv_status.st_mtime) );
         json_object_object_add(pjoRes,statusFields[5],json_object_new_string(pcaTime));
       }
+      free(pcaTime);
+      free(pcaSidPath);
       freeMaps(&pmsaLenv);
       free(pmsaLenv);
       pmsaLenv=NULL;
-    }
+    }else
+      free(pmsaLenv);
     free(pcaLenvPath);
 #endif
   }
@@ -3588,9 +3641,12 @@ extern "C" {
           free(pcaTmp);
           if(pjoStatus!=NULL){
             json_object* pjoMessage=NULL;
-            if(json_object_object_get_ex(pjoStatus,"message",&pjoMessage)!=FALSE){
-              message=(char*)json_object_get_string(pjoMessage);
+            if(json_object_object_get_ex(pjoStatus,"message",&pjoMessage)!=FALSE &&
+               json_object_get_string(pjoMessage)!=NULL){
+              message=zStrdup(json_object_get_string(pjoMessage));
+              hasMessage=1;
             }
+            json_object_put(pjoStatus);
           }
           // TODO: Error
         }else{
@@ -3665,9 +3721,11 @@ extern "C" {
       // Failure
       setMapInMaps(pmsConf,"lenv","message",_("Unable to store the statusInfo!"));
       free(tmp1);
+      json_object_put(pjoRes);
       return 1;
     }
     free(tmp1);
+    json_object_put(pjoRes);
     return 0;
   }
 
@@ -3695,6 +3753,8 @@ extern "C" {
         free(pcaTmp1);
         return 0;
       }else{
+        if(pcaTmp!=NULL)
+          free(pcaTmp);
         return 1;
       }
     }
@@ -3791,6 +3851,8 @@ extern "C" {
       json_object *cc0=json_object_new_object();
       if(pmSchema!=NULL)
         json_object_object_add(cc0,"schema",pjoaSchema);
+      else
+        json_object_put(pjoaSchema);
       json_object *pjoaContent=json_object_new_object();
       if(pmType!=NULL)
         json_object_object_add(pjoaContent,pmType->value,cc0);
@@ -4066,8 +4128,6 @@ extern "C" {
    */
   void produceApi(maps* pmsConf,json_object* pjoRes){
     // TODO: add 401 Gone for dismiss request
-    json_object *pjoRes9=json_object_new_object();
-    json_object *pjoRes10=json_object_new_object();
     maps* pmsTmp1=getMaps(pmsConf,"{id}");
     produceApiComponents(pmsConf,pjoRes);
     json_object *pjoRes4=json_object_new_object();
@@ -4117,7 +4177,6 @@ extern "C" {
 
     tmpMap=getMapFromMaps(pmsConf,"openapi","paths");
     if(tmpMap!=NULL){
-      json_object *pjoRes5=json_object_new_object();
       char *pcSavePtr;
       char *tmps = strtok_r (tmpMap->value, ",", &pcSavePtr);
       int cnt=0;
@@ -4171,7 +4230,6 @@ extern "C" {
                 produceOperationId(pmsConf,pmsTmp,i,methodc);
               }
             }
-            json_object *responses=json_object_new_object();
             json_object *pjoaResponse=json_object_new_object();
             map* pmUseContent=getMapFromMaps(pmsConf,"openapi","use_content");
             map* pmCode=getMapArray(pmsTmp->content,"code",i);
@@ -4208,6 +4266,11 @@ extern "C" {
                 map* pMap=createMap("ok","false");
                 //TODO: fix successful operation with correct value
                 addResponse(pMap,pjoaResponse,vMap,NULL,tmps1,"successful operation");
+                freeMap(&vMap);
+                free(vMap);
+                freeMap(&pMap);
+                free(pMap);
+                free(pcaTmp);
                 tmps1 = strtok_r (NULL, ",", &pcSavePtr0);
               }
             }else{
@@ -4282,7 +4345,6 @@ extern "C" {
                           json_object* prop5=json_object_new_object();
                           char *tmps = strtok_r (pmExample->value, ",", &pcSavePtr);
                           while(tmps!=NULL && strlen(tmps)>0){
-                            json_object* prop6=json_object_new_object();
                             json_object* pjoExempleItem=json_object_new_object();
                             char* pcaExempleFile=NULL;
                             if(iIsRef<0)
@@ -4308,6 +4370,7 @@ extern "C" {
                             }
                             free(pcaKey2);
                             json_object_object_add(pjoExempleItem,"summary",json_object_new_string(pcaTmp));
+                            free(pcaTmp);
                             if(iIsRef<0){
                               // Apply filter by Content-Type
                               if(strstr(pcaExempleFile,"cwl")==NULL){
@@ -4338,6 +4401,7 @@ extern "C" {
                               json_object_object_add(pjoExempleItem,"externalValue",json_object_new_string(tmps));
                             }
                             json_object_object_add(prop5,actmp,pjoExempleItem);
+                            free(pcaExempleFile);
                             tmps = strtok_r (NULL, ",", &pcSavePtr);
                             iCnt++;
                           }
