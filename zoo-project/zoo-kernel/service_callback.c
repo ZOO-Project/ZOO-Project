@@ -831,19 +831,19 @@ extern "C" {
       maps* lenv=getMaps(conf,"lenv");
       sid=getMapFromMaps(conf,"renv","xrequest");
       if(sid!=NULL){
-	json_object *jsStr=json_object_new_string(sid->value);
-	json_object_object_add(res,"request_execute_content",jsStr);
+        json_object *jsStr=json_object_new_string(sid->value);
+        json_object_object_add(res,"request_execute_content",jsStr);
       }
       sid=getMapFromMaps(conf,"lenv","identifier");
       if(sid!=NULL){
-	json_object *jsStr=json_object_new_string(sid->value);
-	json_object_object_add(res,"process_identifier",jsStr);
+        json_object *jsStr=json_object_new_string(sid->value);
+        json_object_object_add(res,"process_identifier",jsStr);
       }
       // Save the Execute request on disk 
       map* tmpPath=getMapFromMaps(conf,"main","tmpPath");
       map* req=getMapFromMaps(conf,"renv","xrequest");
       if(req==NULL)
-	req=getMapFromMaps(conf,"renv","jrequest");
+        req=getMapFromMaps(conf,"renv","jrequest");
       sid=getMapFromMaps(conf,"lenv","usid");
       char* executePath=(char*)malloc((strlen(tmpPath->value)+strlen(sid->value)+14)*sizeof(char));
       sprintf(executePath,"%s/execute_%s.xml",tmpPath->value,sid->value);
@@ -859,231 +859,235 @@ extern "C" {
     case 1: {
       // Update the execute request stored on disk at step 0,0 to modify the references used.
       if(state==1){
-    maps* curs=inputs;
-    xmlInitParser();
-    map* xmlPath=getMapFromMaps(conf,"lenv","execute_file");
-    while(curs!=NULL){
-      map* length=getMap(curs->content,"length");
-      map* useMS=getMap(curs->content,"useMapserver");
-      if(length==NULL){
-        addToMap(curs->content,"length","1");
-        length=getMap(curs->content,"length");
-      }
-      int len=atoi(length->value);
-      for(int ii=0;ii<len;ii++){
-        if(getMapArray(curs->content,"byValue",ii)!=NULL && getMapArray(curs->content,"mimeType",ii)!=NULL && useMS!=NULL && strncasecmp(useMS->value,"true",4)==0){
-          map* tmpMap=getMapArray(curs->content,"value",ii);
-          char tmpStr[100];
-          sprintf(tmpStr,"%ld",strlen(tmpMap->value));
-          setMapArray(curs->content,"size",ii,tmpStr);
-          tmpMap=getMapArray(curs->content,"mimeType",ii);
-          setMapArray(curs->content,"fmimeType",ii,tmpMap->value);
-          tmpMap=getMapArray(curs->content,"cache_file",ii);
-          setMapArray(curs->content,"generated_file",ii,tmpMap->value);
-          setMapArray(curs->content,"storage",ii,tmpMap->value);
-          setReferenceUrl(ppmsConf,curs);
-          addIntToMap(curs->content,"published_id",ii+1);
-          const char *params[7];
-          int xmlLoadExtDtdDefaultValue;
-          int hasFile=-1;
-          map* xslPath=getMapFromMaps(conf,"callback","template");
-          map* filePath=getMapArray(curs->content,"ref_wfs_link",ii);
-          if(filePath==NULL)
-      filePath=getMap(curs->content,"ref_wcs_link");
-          char* inputName=curs->name;
-          if(xslPath==NULL || xmlPath==NULL || filePath==NULL)
-      break;
-          char *tmpParam=(char*)malloc((strlen(curs->name)+11)*sizeof(char));
-          char *tmpParam1=(char*)malloc((strlen(filePath->value)+11)*sizeof(char));
-          char tmpParam2[24];
-          sprintf(tmpParam2,"string(\"%d\")",ii);
-          setMapArray(curs->content,"href",ii,filePath->value);
-          setMapArray(curs->content,"xlink:href",ii,filePath->value);
-          tmpMap=getMapArray(curs->content,"cache_url",ii);
-          if(tmpMap!=NULL)
-      setMapArray(curs->content,"xlink:href",ii,tmpMap->value);
-          else
-      setMapArray(curs->content,"xlink:href",ii,filePath->value);
-          sprintf(tmpParam,"string(\"%s\")",curs->name);
-          sprintf(tmpParam1,"string(\"%s\")",filePath->value);
-          sprintf(tmpParam2,"string(\"%d\")",ii);
-          params[0]="attr";
-          params[1]=tmpParam;
-          params[2]="value";
-          params[3]=tmpParam1;//filePath->value;
-          params[4]="cnt";
-          params[5]=tmpParam2;
-          params[6]=NULL;
-          fprintf(stderr, "## XSLT PARAMETERS ATTR: %s VALUE: %s INDEX: %s\n",
-            tmpParam,tmpParam1,tmpParam2);
-          fflush(stderr);
-          xmlSubstituteEntitiesDefault(1);
-          xmlLoadExtDtdDefaultValue = 0;
-          xsltStylesheetPtr cur = NULL;
-          xmlDocPtr doc, res;
-          cur = xsltParseStylesheetFile(BAD_CAST xslPath->value);
-          doc = xmlParseFile(xmlPath->value);
-          fflush(stderr);
-          res = xsltApplyStylesheet(cur, doc, params);
-          xmlChar *xmlbuff;
-          int buffersize;
-          xmlDocDumpFormatMemory(res, &xmlbuff, &buffersize, 1);
-          // Store the executeRequest in file again
-          free(tmpParam);
-          free(tmpParam1);
-          fprintf(stderr," # Request / XSLT: %s\n",xmlbuff);
-          fflush(stderr);
-          FILE* saveExecute=fopen(xmlPath->value,"wb");
-          if(saveExecute!=NULL){
-      fwrite(xmlbuff,1,buffersize,saveExecute);
-      fflush(saveExecute);
-      fclose(saveExecute);
-          }
-          xmlFree(xmlbuff);
-          xmlFreeDoc(doc);
-          xsltFreeStylesheet(cur);
-        }
-      }
-      addIntToMap(curs->content,"published_id",0);
-      curs=curs->next;
-    }
-    xmlCleanupParser();
-    FILE* f0=fopen(xmlPath->value,"rb");
-    if(f0!=NULL){
-      long flen;
-      char *fcontent;
-      fseek (f0, 0, SEEK_END);
-      flen = ftell (f0);
-      fseek (f0, 0, SEEK_SET);
-      fcontent = (char *) malloc ((flen + 1) * sizeof (char));
-      fread(fcontent,flen,1,f0);
-      fcontent[flen]=0;
-      fclose(f0);
-      map *schema=getMapFromMaps(conf,"database","schema");
-      map* sid=getMapFromMaps(conf,"lenv","usid");
-      char *req=(char*)malloc((flen+strlen(schema->value)+strlen(sid->value)+66)*sizeof(char));
-      sprintf(req,"UPDATE %s.services set request_execute_content=$$%s$$ WHERE uuid=$$%s$$",schema->value,fcontent,sid->value);
-  #ifdef RELY_ON_DB
-      execSql(conf,1,req);
-  #endif
-      free(fcontent);
-      free(req);
-    }
-        }
-
-        // Fetching data inputs
         maps* curs=inputs;
-        const char *keys[11][2]={
-          {
-            "xlink:href",
-            "ref_download_link"
-          },
-          {
-            "cache_file",
-            "cachefile"
-          },
-          {
-            "fmimeType",
-            "mimetype"
-          },
-          {
-            "size",
-            "size"
-          },
-          {
-            "ref_wms_link",
-            "ref_wms_link"
-          },
-          {
-            "ref_wfs_link",
-            "ref_wfs_link"
-          },
-          {
-            "ref_wcs_link",
-            "ref_wcs_link"
-          },
-          {
-            "ref_wcs_link",
-            "ref_wcs_link"
-          },
-          {
-            "ref_wcs_preview_link",
-            "ref_wcs_preview_link"
-          },
-          {
-            "geodatatype",
-            "datatype"
-          },
-          {
-            "wgs84_extent",
-            "boundingbox"
-          }
-        };
-        json_object *res1=json_object_new_object();
+        xmlInitParser();
+        map* xmlPath=getMapFromMaps(conf,"lenv","execute_file");
         while(curs!=NULL){
-          if(getMap(curs->content,"length")==NULL){
-            addToMap(curs->content,"length","1");
-          }
           map* length=getMap(curs->content,"length");
-          int len=atoi(length->value);
-          json_object *res3;
-          int hasRef=-1;
-          for(int ii=0;ii<len;ii++){
-            map* tmpMap=getMapArray(curs->content,"cache_file",ii);
-            sid=getMapArray(curs->content,"ref_wms_link",ii);
-            json_object *res2=json_object_new_object();
-            if(tmpMap!=NULL){
-              if(sid==NULL){
-                setMapArray(curs->content,"generated_file",ii,tmpMap->value);
-                setMapArray(curs->content,"storage",ii,tmpMap->value);
-              }
-              struct stat buf;
-              char timeStr[ 100 ] = "";
-              if (stat(tmpMap->value, &buf)==0){
-                strftime(timeStr, 100, "%d-%m-%Y %H:%M:%S", localtime( &buf.st_mtime));
-                json_object *jsStr=json_object_new_string(timeStr);
-                json_object_object_add(res2,"creation_date",jsStr);
-              }
-              tmpMap=getMapArray(curs->content,"fmimeType",ii);
-              if(tmpMap!=NULL){
-                setMapArray(curs->content,"mimeType",ii,tmpMap->value);
-              }
-              setReferenceUrl(ppmsConf,curs);
-            }else{	  
-            }
-            addIntToMap(curs->content,"published_id",ii+1);
-            int i=0;
-            for(;i<11;i++){
-              sid=getMapArray(curs->content,keys[i][0],ii);
-              if(sid!=NULL){
-                json_object *jsStr=json_object_new_string(sid->value);
-                json_object_object_add(res2,keys[i][1],jsStr);
-                if(i==0){
-                  hasRef=1;
-                  json_object *jsStr1=json_object_new_string(getProvenance(conf,sid->value));
-                  json_object_object_add(res2,"dataOrigin",jsStr1);
-                }
-              }
-            }
-            if(len>1){
-              if(ii==0)
-                res3=json_object_new_array();
-              json_object_array_add(res3,res2);
-            }else
-              res3=res2;
+          map* useMS=getMap(curs->content,"useMapserver");
+          if(length==NULL){
+            addToMap(curs->content,"length","1");
+            length=getMap(curs->content,"length");
           }
-          if(hasRef<0)
-            json_object_put(res3);
-          else{
-            json_object_object_add(res1,curs->name,json_object_get(res3));
-            json_object_put(res3);
+          int len=atoi(length->value);
+          for(int ii=0;ii<len;ii++){
+            if(getMapArray(curs->content,"byValue",ii)!=NULL && getMapArray(curs->content,"mimeType",ii)!=NULL && useMS!=NULL && strncasecmp(useMS->value,"true",4)==0){
+              map* tmpMap=getMapArray(curs->content,"value",ii);
+              char tmpStr[100];
+              sprintf(tmpStr,"%ld",strlen(tmpMap->value));
+              setMapArray(curs->content,"size",ii,tmpStr);
+              tmpMap=getMapArray(curs->content,"mimeType",ii);
+              setMapArray(curs->content,"fmimeType",ii,tmpMap->value);
+              tmpMap=getMapArray(curs->content,"cache_file",ii);
+              setMapArray(curs->content,"generated_file",ii,tmpMap->value);
+              setMapArray(curs->content,"storage",ii,tmpMap->value);
+              setReferenceUrl(ppmsConf,curs);
+              addIntToMap(curs->content,"published_id",ii+1);
+              const char *params[7];
+              int xmlLoadExtDtdDefaultValue;
+              int hasFile=-1;
+              map* xslPath=getMapFromMaps(conf,"callback","template");
+              map* filePath=getMapArray(curs->content,"ref_wfs_link",ii);
+              if(filePath==NULL)
+                filePath=getMap(curs->content,"ref_wcs_link");
+              char* inputName=curs->name;
+              if(xslPath==NULL || xmlPath==NULL || filePath==NULL)
+                break;
+              char *tmpParam=(char*)malloc((strlen(curs->name)+11)*sizeof(char));
+              char *tmpParam1=(char*)malloc((strlen(filePath->value)+11)*sizeof(char));
+              char tmpParam2[24];
+              sprintf(tmpParam2,"string(\"%d\")",ii);
+              setMapArray(curs->content,"href",ii,filePath->value);
+              setMapArray(curs->content,"xlink:href",ii,filePath->value);
+              tmpMap=getMapArray(curs->content,"cache_url",ii);
+              if(tmpMap!=NULL)
+                setMapArray(curs->content,"xlink:href",ii,tmpMap->value);
+              else
+                setMapArray(curs->content,"xlink:href",ii,filePath->value);
+              sprintf(tmpParam,"string(\"%s\")",curs->name);
+              sprintf(tmpParam1,"string(\"%s\")",filePath->value);
+              sprintf(tmpParam2,"string(\"%d\")",ii);
+              params[0]="attr";
+              params[1]=tmpParam;
+              params[2]="value";
+              params[3]=tmpParam1;//filePath->value;
+              params[4]="cnt";
+              params[5]=tmpParam2;
+              params[6]=NULL;
+              fprintf(stderr, "## XSLT PARAMETERS ATTR: %s VALUE: %s INDEX: %s\n",
+                tmpParam,tmpParam1,tmpParam2);
+              fflush(stderr);
+              xmlSubstituteEntitiesDefault(1);
+              xmlLoadExtDtdDefaultValue = 0;
+              xsltStylesheetPtr cur = NULL;
+              xmlDocPtr doc, res;
+              cur = xsltParseStylesheetFile(BAD_CAST xslPath->value);
+              doc = xmlParseFile(xmlPath->value);
+              fflush(stderr);
+              res = xsltApplyStylesheet(cur, doc, params);
+              xmlChar *xmlbuff;
+              int buffersize;
+              xmlDocDumpFormatMemory(res, &xmlbuff, &buffersize, 1);
+              // Store the executeRequest in file again
+              free(tmpParam);
+              free(tmpParam1);
+              fprintf(stderr," # Request / XSLT: %s\n",xmlbuff);
+              fflush(stderr);
+              FILE* saveExecute=fopen(xmlPath->value,"wb");
+              if(saveExecute!=NULL){
+                fwrite(xmlbuff,1,buffersize,saveExecute);
+                fflush(saveExecute);
+                fclose(saveExecute);
+              }
+              xmlFree(xmlbuff);
+              xmlFreeDoc(doc);
+              xsltFreeStylesheet(cur);
+            }
           }
           addIntToMap(curs->content,"published_id",0);
           curs=curs->next;
         }
-        json_object_object_add(res,"inputs",res1);
-        break;
+        xmlCleanupParser();
+        FILE* f0=fopen(xmlPath->value,"rb");
+        if(f0!=NULL){
+          long flen;
+          char *fcontent;
+          fseek (f0, 0, SEEK_END);
+          flen = ftell (f0);
+          fseek (f0, 0, SEEK_SET);
+          fcontent = (char *) malloc ((flen + 1) * sizeof (char));
+          fread(fcontent,flen,1,f0);
+          fcontent[flen]=0;
+          fclose(f0);
+          if(isSafeDollarQuotedValue(fcontent,"$q$")==0){
+            free(fcontent);
+            return false;
+          }
+          map *schema=getMapFromMaps(conf,"database","schema");
+          map* sid=getMapFromMaps(conf,"lenv","usid");
+          char *req=(char*)malloc((flen+strlen(schema->value)+strlen(sid->value)+70)*sizeof(char));
+          sprintf(req,"UPDATE %s.services set request_execute_content=$q$%s$q$ WHERE uuid=$q$%s$q$",schema->value,fcontent,sid->value);
+#ifdef RELY_ON_DB
+          execSql(conf,1,req);
+#endif
+          free(fcontent);
+          free(req);
+        }
       }
+
+      // Fetching data inputs
+      maps* curs=inputs;
+      const char *keys[11][2]={
+        {
+          "xlink:href",
+          "ref_download_link"
+        },
+        {
+          "cache_file",
+          "cachefile"
+        },
+        {
+          "fmimeType",
+          "mimetype"
+        },
+        {
+          "size",
+          "size"
+        },
+        {
+          "ref_wms_link",
+          "ref_wms_link"
+        },
+        {
+          "ref_wfs_link",
+          "ref_wfs_link"
+        },
+        {
+          "ref_wcs_link",
+          "ref_wcs_link"
+        },
+        {
+          "ref_wcs_link",
+          "ref_wcs_link"
+        },
+        {
+          "ref_wcs_preview_link",
+          "ref_wcs_preview_link"
+        },
+        {
+          "geodatatype",
+          "datatype"
+        },
+        {
+          "wgs84_extent",
+          "boundingbox"
+        }
+      };
+      json_object *res1=json_object_new_object();
+      while(curs!=NULL){
+        if(getMap(curs->content,"length")==NULL){
+          addToMap(curs->content,"length","1");
+        }
+        map* length=getMap(curs->content,"length");
+        int len=atoi(length->value);
+        json_object *res3;
+        int hasRef=-1;
+        for(int ii=0;ii<len;ii++){
+          map* tmpMap=getMapArray(curs->content,"cache_file",ii);
+          sid=getMapArray(curs->content,"ref_wms_link",ii);
+          json_object *res2=json_object_new_object();
+          if(tmpMap!=NULL){
+            if(sid==NULL){
+              setMapArray(curs->content,"generated_file",ii,tmpMap->value);
+              setMapArray(curs->content,"storage",ii,tmpMap->value);
+            }
+            struct stat buf;
+            char timeStr[ 100 ] = "";
+            if (stat(tmpMap->value, &buf)==0){
+              strftime(timeStr, 100, "%d-%m-%Y %H:%M:%S", localtime( &buf.st_mtime));
+              json_object *jsStr=json_object_new_string(timeStr);
+              json_object_object_add(res2,"creation_date",jsStr);
+            }
+            tmpMap=getMapArray(curs->content,"fmimeType",ii);
+            if(tmpMap!=NULL){
+              setMapArray(curs->content,"mimeType",ii,tmpMap->value);
+            }
+            setReferenceUrl(ppmsConf,curs);
+          }else{
+          }
+          addIntToMap(curs->content,"published_id",ii+1);
+          int i=0;
+          for(;i<11;i++){
+            sid=getMapArray(curs->content,keys[i][0],ii);
+            if(sid!=NULL){
+              json_object *jsStr=json_object_new_string(sid->value);
+              json_object_object_add(res2,keys[i][1],jsStr);
+              if(i==0){
+                hasRef=1;
+                json_object *jsStr1=json_object_new_string(getProvenance(conf,sid->value));
+                json_object_object_add(res2,"dataOrigin",jsStr1);
+              }
+            }
+          }
+          if(len>1){
+            if(ii==0)
+              res3=json_object_new_array();
+            json_object_array_add(res3,res2);
+          }else
+            res3=res2;
+        }
+        if(hasRef<0)
+          json_object_put(res3);
+        else{
+          json_object_object_add(res1,curs->name,json_object_get(res3));
+          json_object_put(res3);
+        }
+        addIntToMap(curs->content,"published_id",0);
+        curs=curs->next;
+      }
+      json_object_object_add(res,"inputs",res1);
+      break;
+    }
       
     case 2: {
       // Uploading data input to cluster
@@ -1134,8 +1138,8 @@ extern "C" {
       // Generating job script
       sid=getMapFromMaps(conf,"lenv","local_script");
       if(sid!=NULL){
-	json_object *jsStr=json_object_new_string(sid->value);
-	json_object_object_add(res,"script",jsStr);
+        json_object *jsStr=json_object_new_string(sid->value);
+        json_object_object_add(res,"script",jsStr);
       }
       break;
     }
@@ -1144,8 +1148,8 @@ extern "C" {
       // Submitting job to cluster
       sid=getMapFromMaps(conf,"lenv","remote_script");
       if(sid!=NULL){
-	json_object *jsStr=json_object_new_string(sid->value);
-	json_object_object_add(res,"script",jsStr);
+        json_object *jsStr=json_object_new_string(sid->value);
+        json_object_object_add(res,"script",jsStr);
       }
       break;
     }

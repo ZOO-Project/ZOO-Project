@@ -6146,6 +6146,10 @@ runAsyncRequest (maps** ppmsConf, map ** ppmLenv, map ** irequest_inputs,json_ob
   }
   char *pcIP = acIP;
   ZOO_DEBUG("IP address %s", pcIP);
+  if(uusid==NULL || isValidUuid(uusid->value)!=1){
+    ZOO_ERROR(_("Invalid Job Identifier"));
+    return -1;
+  }
   char* pcaSqlQuery2=(char*)malloc(((2*strlen(schema->value))+
                                   strlen(pcIP)+strlen(pmAsyncWorkers->value)+
                                   strlen(SQL_REGISTER_SERVER)+1)*sizeof(char));
@@ -6708,7 +6712,6 @@ runAsyncRequest (maps** ppmsConf, map ** ppmLenv, map ** irequest_inputs,json_ob
             zUnlink (fbkp1);
             unhandleStatus (lconf);
             //zSleep(100000);
-            ZOO_DEBUG("This worker can now exit!");
             iSqlCon=init_sql(conf);
             char* sqlQuery2=(char*)malloc(((strlen(schema->value))+
                                            strlen(uusid->value)+36)*sizeof(char));
@@ -6716,6 +6719,7 @@ runAsyncRequest (maps** ppmsConf, map ** ppmLenv, map ** irequest_inputs,json_ob
             OGRLayer *res2=fetchSql(lconf,iSqlCon-1,sqlQuery2);
             cleanFetchSql(lconf,iSqlCon-1,res2);
             free(sqlQuery2);
+            ZOO_DEBUG("This worker can now exit!");
             freeAsyncJob(&lconf,&request_input_real_format,
                          &request_output_real_format,&bmap,&r_inputs1,
                          &fbkpres,&fbkp,&flog,&fbkp1);

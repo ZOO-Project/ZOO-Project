@@ -562,6 +562,8 @@ elements* extractOutput(int iDbId,maps* conf,OGRFeature *output){
  */
 service* extractServiceFromDb(maps* conf,const char* serviceName,int minimal){
   OGRFeature  *poFeature = NULL;
+  if(isValidProcessId(serviceName)==0)
+    return NULL;
   int iDbId=getCurrentId(conf);
   char* pcaClause=(char*)malloc((strlen(serviceName)+14)*sizeof(char));
   char* pcEmpty=NULL;

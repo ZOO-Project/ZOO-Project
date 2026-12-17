@@ -1,4 +1,6 @@
 Version 2.1.1-dev
+  * Add isSafeDollarQuotedValue to the sqlapi and use $q$ dollar-quoting in
+  internal SQL queries; values that could break the quoting are rejected.
   * C-API additions in sqlapi: removeWorker, releaseJobWorker, 
   getDbCurrentTime, getJobWorker, isWorkerRecordCurrent.
   * C-API additions in service_internal_amqp: send_msg_to, getControlQueueName,

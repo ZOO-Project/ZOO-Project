@@ -52,7 +52,7 @@ extern "C"
 #ifdef __cplusplus
 extern "C" {
 #endif
-
+  ZOO_DLL_EXPORT int isSafeDollarQuotedValue(const char*,const char*);
 #if defined(META_DB) || defined(USE_AMQP)
   ZOO_DLL_EXPORT char* _createInitString(maps*,const char*);
   ZOO_DLL_EXPORT int _init_sql(maps*,const char*);

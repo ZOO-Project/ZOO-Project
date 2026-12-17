@@ -378,6 +378,35 @@ int getCurrentId(maps* pmsConf){
   return iResult;
 }
 
+/**
+ * Verify that a value can be written between two dollar-quote tags in a SQL
+ * query (for instance $q$value$q$ with the tag "$q$").
+ *
+ * Inside a dollar-quoted string, PostgreSQL does not interpret any
+ * character: the string only ends on the next occurrence of the tag. A value
+ * is therefore safe if it does not contain the tag and if no end of the value
+ * forms the tag with the beginning of the closing tag (for the tag "$q$": a
+ * value ending with "$q"; for the tag "$$": a value ending with "$").
+ *
+ * @param pccValue the value to verify
+ * @param pccTag the dollar-quote tag ("$$", "$q$", ...)
+ * @return 1 if the value is safe, 0 otherwise (including NULL)
+ */
+int isSafeDollarQuotedValue(const char* pccValue,const char* pccTag){
+  if(pccValue==NULL || pccTag==NULL || pccTag[0]=='\0')
+    return 0;
+  if(strstr(pccValue,pccTag)!=NULL)
+    return 0;
+  size_t stLen=strlen(pccValue);
+  size_t stTagLen=strlen(pccTag);
+  for(size_t stCnt=1;stCnt<stTagLen && stCnt<=stLen;stCnt++){
+    if(strncmp(pccValue+stLen-stCnt,pccTag,stCnt)==0 &&
+       strncmp(pccTag+stCnt,pccTag,stTagLen-stCnt)==0)
+      return 0;
+  }
+  return 1;
+}
+
 #ifdef RELY_ON_DB
 
 /**
@@ -658,8 +687,10 @@ void recordRequestResponse(maps* pmsConf,const char* pcTableName,const char* con
   int iZooDsNb=getCurrentId(pmsConf);
   map *pmUsid=getMapFromMaps(pmsConf,"lenv","usid");
   map *pmSchema=getMapFromMaps(pmsConf,"database","schema");
-  char *pcaSqlQuery=(char*)malloc((strlen(pmSchema->value)+len+strlen(pmUsid->value)+strlen(pcTableName)+48+1)*sizeof(char));
-  sprintf(pcaSqlQuery,"INSERT INTO %s.%s (content,uuid) VALUES ($$%s$$,$$%s$$);",pmSchema->value,pcTableName,content,pmUsid->value);
+  if(isSafeDollarQuotedValue(content,"$q$")==0)
+    return;
+  char *pcaSqlQuery=(char*)malloc((strlen(pmSchema->value)+strlen(content)+strlen(pmUsid->value)+strlen(pcTableName)+52+1)*sizeof(char));
+  sprintf(pcaSqlQuery,"INSERT INTO %s.%s (content,uuid) VALUES ($q$%s$q$,$q$%s$q$);",pmSchema->value,pcTableName,content,pmUsid->value);
   verifyDbConnection(pmsConf,iZooDsNb,iCreated);
   execSql(pmsConf,iZooDsNb-1,pcaSqlQuery);
   free(pcaSqlQuery);
@@ -734,14 +765,16 @@ int _updateStatus(maps* pmsConf){
   map *pmStatus=getMapFromMaps(pmsConf,"lenv","status");
   map *pmMessage=getMapFromMaps(pmsConf,"lenv","message");
   map *pmSchema=getMapFromMaps(pmsConf,"database","schema");
+  if(isSafeDollarQuotedValue(pmMessage->value,"$q$")==0)
+    return -1;
   char *pcaSqlQuery=(char*)malloc((strlen(pmSchema->value)+
                                   strlen(pmMessage->value)+
                                   strlen(pmStatus->value)+
                                   strlen(pmUsid->value)+
-                                  81+1)*sizeof(char));
+                                  87+1)*sizeof(char));
   sprintf(pcaSqlQuery,"UPDATE %s.services set "
-                      "status=$$%s$$,message=$$%s$$,updated_time=now() "
-                      "where uuid=$$%s$$;",
+                      "status=$q$%s$q$,message=$q$%s$q$,updated_time=now() "
+                      "where uuid=$q$%s$q$;",
                       pmSchema->value,
                       pmStatus->value,
                       pmMessage->value,
@@ -770,10 +803,10 @@ char* _getStatus(maps* pmsConf,char* pcPid){
   map *pmSchema=getMapFromMaps(pmsConf,"database","schema");
   char *pcaSqlQuery=(char*)malloc((strlen(pmSchema->value)+
                                   strlen(pcPid)+
-                                  104+1)*sizeof(char));
+                                  106+1)*sizeof(char));
   sprintf(pcaSqlQuery,"select "
                       "CASE WHEN message is null THEN '-1' ELSE status||'|'||message END "
-                      "from %s.services where uuid=$$%s$$;",
+                      "from %s.services where uuid=$q$%s$q$;",
                       pmSchema->value,
                       pcPid);
   verifyDbConnection(pmsConf,iZooDsNb,iCreated);
@@ -812,10 +845,10 @@ char* _getStatusField(maps* pmsConf,char* pcPid,const char* field){
   map *pmSchema=getMapFromMaps(pmsConf,"database","schema");
   char *pcaSqlQuery=NULL;
   if(strstr(field,"_time")!=NULL){
-    pcaSqlQuery=(char*)malloc((strlen(pmSchema->value)+strlen(pcPid)+strlen(field)+strlen(field)+99+1)*sizeof(char));
+    pcaSqlQuery=(char*)malloc((strlen(pmSchema->value)+strlen(pcPid)+strlen(field)+strlen(field)+101+1)*sizeof(char));
     sprintf(pcaSqlQuery,"select "
                         "CASE WHEN %s is null THEN '-1' ELSE display_date_rfc3339(%s) END "
-                        "from %s.services where uuid=$$%s$$;",
+                        "from %s.services where uuid=$q$%s$q$;",
                         field,field,pmSchema->value,pcPid);
   }else{
     if(strstr(field,"itype")!=NULL){
@@ -823,20 +856,20 @@ char* _getStatusField(maps* pmsConf,char* pcPid,const char* field){
                                 strlen(pcPid)+
                                 (2*strlen(field))+
                                 strlen(field)+
-                                136+1)*sizeof(char));
+                                138+1)*sizeof(char));
       sprintf(pcaSqlQuery,"select "
                           "CASE WHEN %s is null  THEN 'unknown' ELSE CASE WHEN %s = 'json' THEN 'process' ELSE 'unknown' END END "
-                          "from %s.services where uuid=$$%s$$;",
+                          "from %s.services where uuid=$q$%s$q$;",
                           field,field,pmSchema->value,pcPid);
     }else{
       pcaSqlQuery=(char*)malloc((strlen(pmSchema->value)+
                                 strlen(pcPid)+
                                 strlen(field)+
                                 strlen(field)+
-                                83+1)*sizeof(char));
+                                85+1)*sizeof(char));
       sprintf(pcaSqlQuery,"select "
                           "CASE WHEN %s is null THEN '-1' ELSE %s::text END "
-                          "from %s.services where uuid=$$%s$$;",
+                          "from %s.services where uuid=$q$%s$q$;",
                           field,field,pmSchema->value,pcPid);
     }
   }
@@ -879,9 +912,9 @@ char* _getStatusFile(maps* pmsConf,char* pcPid){
   const char *pccTmp=NULL;
   int iHasRes=-1;
   int iCreated=-1;
-  char *pcaSqlQuery=(char*)malloc((strlen(pmSchema->value)+strlen(pcPid)+82+1)*sizeof(char));
+  char *pcaSqlQuery=(char*)malloc((strlen(pmSchema->value)+strlen(pcPid)+84+1)*sizeof(char));
   sprintf(pcaSqlQuery,
-	  "select content from %s.responses where uuid=$$%s$$"
+	  "select content from %s.responses where uuid=$q$%s$q$"
 	  " order by creation_time desc limit 1",pmSchema->value,pcPid);
   verifyDbConnection(pmsConf,iZooDsNb,iCreated);
   execSql(pmsConf,iZooDsNb-1,pcaSqlQuery);
@@ -968,10 +1001,10 @@ char* getDbCurrentTime(maps* pmsConf){
  */
 int getJobWorker(maps* pmsConf,const char* pccJobId,char** ppcaHost,int* piPid){
   map *pmSchema=getMapFromMaps(pmsConf,"database","schema");
-  size_t iLength=strlen(pmSchema->value)+strlen(pccJobId)+80;
+  size_t iLength=strlen(pmSchema->value)+strlen(pccJobId)+61+1;
   char *pcaSqlQuery=(char*)malloc(iLength*sizeof(char));
   snprintf(pcaSqlQuery,iLength,
-           "SELECT host,pid FROM %s.workers WHERE uuid=$$%s$$ AND status=1;",
+           "SELECT host,pid FROM %s.workers WHERE uuid=$q$%s$q$ AND status=1;",
            pmSchema->value,pccJobId);
   char* apcaValues[2];
   int iResult=fetchSingleRow(pmsConf,pcaSqlQuery,2,apcaValues);
@@ -1009,11 +1042,11 @@ int getJobWorker(maps* pmsConf,const char* pccJobId,char** ppcaHost,int* piPid){
 int isWorkerRecordCurrent(maps* pmsConf,const char* pccJobId,const char* pccHost,int iPid,const char* pccSince){
   map *pmSchema=getMapFromMaps(pmsConf,"database","schema");
   size_t iLength=strlen(pmSchema->value)+strlen(pccJobId)+strlen(pccHost)+
-    strlen(pccSince)+160;
+    strlen(pccSince)+127+11+1;
   char *pcaSqlQuery=(char*)malloc(iLength*sizeof(char));
   snprintf(pcaSqlQuery,iLength,
-           "SELECT count(*) FROM %s.workers WHERE uuid=$$%s$$ AND host=$$%s$$"
-           " AND pid=%d AND status=1 AND creation_time >= $$%s$$::timestamptz;",
+           "SELECT count(*) FROM %s.workers WHERE uuid=$q$%s$q$ AND host=$q$%s$q$"
+           " AND pid=%d AND status=1 AND creation_time >= $q$%s$q$::timestamptz;",
            pmSchema->value,pccJobId,pccHost,iPid,pccSince);
   char* pcaValue=NULL;
   int iResult=fetchSingleRow(pmsConf,pcaSqlQuery,1,&pcaValue);
@@ -1036,10 +1069,10 @@ void removeWorker(maps* pmsConf,const char* pccUuid){
   int iZooDsNb=getCurrentId(pmsConf);
   int iCreated=0;
   map *pmSchema=getMapFromMaps(pmsConf,"database","schema");
-  size_t iLength=strlen(pccUuid)+strlen(pmSchema->value)+38+1;
+  size_t iLength=strlen(pccUuid)+strlen(pmSchema->value)+39+1;
   char *pcaSqlQuery=(char*)malloc(iLength*sizeof(char));
   snprintf(pcaSqlQuery,iLength,
-           "DELETE FROM %s.workers where uuid=$$%s$$;",
+           "DELETE FROM %s.workers where uuid=$q$%s$q$;",
            pmSchema->value,pccUuid);
   verifyDbConnection(pmsConf,iZooDsNb,iCreated);
   execSql(pmsConf,iZooDsNb-1,pcaSqlQuery);
@@ -1068,11 +1101,11 @@ void releaseJobWorker(maps* pmsConf,const char* pccUuid,int iFailed){
   int iCreated=0;
   map *pmSchema=getMapFromMaps(pmsConf,"database","schema");
   const char* pccMessage=_("The process running the job stopped unexpectedly");
-  size_t iLength=strlen(pccUuid)+strlen(pmSchema->value)+strlen(pccMessage)+128;
+  size_t iLength=strlen(pccUuid)+strlen(pmSchema->value)+strlen(pccMessage)+112+1;
   char *pcaSqlQuery=(char*)malloc(iLength*sizeof(char));
   snprintf(pcaSqlQuery,iLength,
-           "UPDATE %s.services SET end_time=now(), fstate=$$Failed$$,"
-           " message=$$%s$$ WHERE uuid=$$%s$$ AND end_time IS NULL;",
+           "UPDATE %s.services SET end_time=now(), fstate=$q$Failed$q$,"
+           " message=$q$%s$q$ WHERE uuid=$q$%s$q$ AND end_time IS NULL;",
            pmSchema->value,pccMessage,pccUuid);
   verifyDbConnection(pmsConf,iZooDsNb,iCreated);
   execSql(pmsConf,iZooDsNb-1,pcaSqlQuery);
@@ -1092,10 +1125,10 @@ void removeService(maps* pmsConf,char* pcPid){
   int iCreated=0;
   map *pmSchema=getMapFromMaps(pmsConf,"database","schema");
   char *pcaSqlQuery=(char*)
-    malloc((strlen(pcPid)+strlen(pmSchema->value)+38+1)
+    malloc((strlen(pcPid)+strlen(pmSchema->value)+40+1)
 	   *sizeof(char));
   sprintf(pcaSqlQuery,
-	  "DELETE FROM %s.services where uuid=$$%s$$;",
+	  "DELETE FROM %s.services where uuid=$q$%s$q$;",
 	  pmSchema->value,pcPid);
   verifyDbConnection(pmsConf,iZooDsNb,iCreated);
   execSql(pmsConf,iZooDsNb-1,pcaSqlQuery);
@@ -1116,13 +1149,15 @@ void unhandleStatus(maps* pmsConf){
   map *pmSchema=getMapFromMaps(pmsConf,"database","schema");
   map *pmUsid=getMapFromMaps(pmsConf,"lenv","usid");
   map *fstate=getMapFromMaps(pmsConf,"lenv","fstate");
+  if(pmUsid==NULL || isValidUuid(pmUsid->value)!=1)
+    return;
   const char* pccFstate=(fstate!=NULL?fstate->value:"Failed");
   char *pcaSqlQuery=(char*)malloc((strlen(pmUsid->value)+
-				strlen(pmSchema->value)+strlen(pccFstate)+65+1)
+				strlen(pmSchema->value)+strlen(pccFstate)+69+1)
         *sizeof(char));
   sprintf(pcaSqlQuery,
-	  "UPDATE %s.services set end_time=now(), fstate=$$%s$$"
-	  " where uuid=$$%s$$;",
+	  "UPDATE %s.services set end_time=now(), fstate=$q$%s$q$"
+	  " where uuid=$q$%s$q$;",
 	  pmSchema->value,pccFstate,pmUsid->value);
   verifyDbConnection(pmsConf,iZooDsNb,iCreated);
   execSql(pmsConf,iZooDsNb-1,pcaSqlQuery);
@@ -1146,9 +1181,9 @@ char* getStatusId(maps* pmsConf,char* pcPid){
   map *pmSchema=getMapFromMaps(pmsConf,"database","schema");
   char* pcaUserClause=NULL;
   filterJobByUser(pmsConf,&pcaUserClause,NULL);
-  char *pcaSqlQuery=(char*)malloc((strlen(pmSchema->value)+strlen(pcPid)+strlen(pcaUserClause)+48+1)*sizeof(char));
+  char *pcaSqlQuery=(char*)malloc((strlen(pmSchema->value)+strlen(pcPid)+strlen(pcaUserClause)+49+1)*sizeof(char));
   sprintf(pcaSqlQuery,
-	  "select osid from %s.services where uuid=$$%s$$ and %s",
+	  "select osid from %s.services where uuid=$q$%s$q$ and %s",
 	  pmSchema->value,pcPid,pcaUserClause);
   free(pcaUserClause);
   verifyDbConnection(pmsConf,iZooDsNb,iCreated);
@@ -1190,9 +1225,9 @@ void readFinalRes(maps* pmsConf,char* pcPid,map* pmStatus){
   int iZooDsNb=getCurrentId(pmsConf);
   int iCreated=-1;
   map *pmSchema=getMapFromMaps(pmsConf,"database","schema");
-  char *pcaSqlQuery=(char*)malloc((strlen(pmSchema->value)+strlen(pcPid)+44+1)*sizeof(char));
+  char *pcaSqlQuery=(char*)malloc((strlen(pmSchema->value)+strlen(pcPid)+46+1)*sizeof(char));
   sprintf(pcaSqlQuery,
-	  "select fstate from %s.services where uuid=$$%s$$",
+	  "select fstate from %s.services where uuid=$q$%s$q$",
 	  pmSchema->value,pcPid);
   verifyDbConnection(pmsConf,iZooDsNb,iCreated);
   execSql(pmsConf,iZooDsNb-1,pcaSqlQuery);
@@ -1230,10 +1265,10 @@ int isRunning(maps* pmsConf,char* pcPid){
   map *pmSchema=getMapFromMaps(pmsConf,"database","schema");
   char *pcaSqlQuery=(char*)malloc((strlen(pmSchema->value)+
                                   strlen(pcPid)+
-                                  73+1)*sizeof(char));
+                                  75+1)*sizeof(char));
   sprintf(pcaSqlQuery,"select count(*) as t "
                       "from %s.services "
-                      "where uuid=$$%s$$ and end_time is null;",
+                      "where uuid=$q$%s$q$ and end_time is null;",
                       pmSchema->value,pcPid);
   verifyDbConnection(pmsConf,iZooDsNb,iCreated);
   execSql(pmsConf,iZooDsNb-1,pcaSqlQuery);
