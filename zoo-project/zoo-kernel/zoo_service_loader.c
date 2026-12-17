@@ -277,24 +277,14 @@ int createXidFile(maps* pmsConf,char* pcPath,char* pcUsid,const char* pcExtensio
  * @param pcPath the path to store the files
  */
 int createSPidFile(maps* pmsConf,char* pcPath){
-  char acNamespaceId[384];
-  getPidNamespaceId(acNamespaceId,sizeof(acNamespaceId));
-  char* pcaPid=(char*) malloc((strlen(acNamespaceId)+32)*sizeof(char));
+  char acPid[32];
   map *pmUsid=getMapFromMaps(pmsConf,"lenv","usid");
   map *pmOsid=getMapFromMaps(pmsConf,"lenv","osid");
-  if(acNamespaceId[0]!=0)
-    sprintf(pcaPid,"%d\n%s",zGetpid(),acNamespaceId);
-  else
-    sprintf(pcaPid,"%d",zGetpid());
-  if(createXidFile(pmsConf,pcPath,pmUsid->value,"sid",pmOsid->value)!=0){
-    free(pcaPid);
+  snprintf(acPid,sizeof(acPid),"%d",zGetpid());
+  if(createXidFile(pmsConf,pcPath,pmUsid->value,"sid",pmOsid->value)!=0)
     return 1;
-  }
-  if(createXidFile(pmsConf,pcPath,pmUsid->value,"pid",pcaPid)!=0){
-    free(pcaPid);
+  if(createXidFile(pmsConf,pcPath,pmUsid->value,"pid",acPid)!=0)
     return 1;
-  }
-  free(pcaPid);
   return 0;
 }
 
@@ -799,7 +789,6 @@ int _fetchService(registry* zooRegistry,maps** pmsConf,service** spService, map*
   map* pmExecutionType=getMapFromMaps(m,"main","executionType");
   map* pmContinue=getMapFromMaps(m,"lenv","can_continue");
   map* import = getMapFromMaps (m, IMPORTSERVICE, cIdentifier);
-  ZOO_DEBUG("Fetching service for identifier: %s", cIdentifier);
   if (import != NULL && import->value != NULL) { 
     strncpy(tmps1, import->value, 1024);
     setMapInMaps (m, "lenv", "Identifier", cIdentifier);
@@ -835,7 +824,6 @@ int _fetchService(registry* zooRegistry,maps** pmsConf,service** spService, map*
   if(getMapFromMaps(m,"lenv","dbIssue")!=NULL || metadb_id<=0){
     ZOO_ERROR("CONNECTING METADB");
   }
-  ZOO_DEBUG("Fetching service for identifier: %s", cIdentifier);
   if(metadb_id>0){
     *spService=extractServiceFromDb(m,cIdentifier,0);
     close_sql(m,metadb_id-1);
@@ -1000,7 +988,6 @@ int _fetchServicesForDescription(registry* zooRegistry, maps** ppmsConf, char* r
   int scount = 0;
   struct dirent *dp;
   map* pmContinue=getMapFromMaps(m,"lenv","can_continue");
-  ZOO_DEBUG("Starting fetch services for description with inputs: %s", orig);
   zDup2 (fileno (stderr), fileno (stdout));
   if (strcasecmp ("all", orig) == 0)
     {
@@ -2816,7 +2803,6 @@ int runRequest(map** inputs) {
                   }
                 }
                 if(pcaAcceptPost!=NULL){
-                  ZOO_DEBUG("Setting header %s: %s", pccAcceptHeader, pcaAcceptPost);
                   setMapInMaps(pmsaConfig,"headers",pccAcceptHeader, pcaAcceptPost);
                   free(pcaAcceptPost);
                 }
@@ -3343,8 +3329,6 @@ int runRequest(map** inputs) {
         return -1;
       }
       map* pmMutable=getMap(s1->content,"mutable");
-      if(pmMutable!=NULL)
-        ZOO_DEBUG("Mutable value: %s",pmMutable->value);
       if(pmMutable!=NULL && strncmp(pmMutable->value,"1",1)==0){
         maps* pmsTmp=getMaps(pmsaConfig,"renv");
         dumpMap(pmsTmp->content);
@@ -4769,7 +4753,6 @@ int runRequest(map** inputs) {
             map* pmError=NULL;
             if(bIsDeploy){
               if(getMapFromMaps(pmsaConfig,"headers","Status")==NULL){
-                ZOO_DEBUG("Set status to 409 Conflict");
                 setMapInMaps(pmsaConfig,"headers","Status","409 Conflict");
                 pmError=createMap("code","DuplicatedProcess");
                 addToMap(pmError,"message",_("A service with the same identifier is already deployed"));
@@ -6714,8 +6697,8 @@ runAsyncRequest (maps** ppmsConf, map ** ppmLenv, map ** irequest_inputs,json_ob
             //zSleep(100000);
             iSqlCon=init_sql(conf);
             char* sqlQuery2=(char*)malloc(((strlen(schema->value))+
-                                           strlen(uusid->value)+36)*sizeof(char));
-            sprintf(sqlQuery2,"DELETE FROM %s.workers WHERE uuid='%s'",schema->value,uusid->value);
+                                           strlen(uusid->value)+38+1)*sizeof(char));
+            sprintf(sqlQuery2,"DELETE FROM %s.workers WHERE uuid=$q$%s$q$",schema->value,uusid->value);
             OGRLayer *res2=fetchSql(lconf,iSqlCon-1,sqlQuery2);
             cleanFetchSql(lconf,iSqlCon-1,res2);
             free(sqlQuery2);

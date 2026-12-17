@@ -1175,41 +1175,6 @@ void removeSubdirectory(maps* pmsConf,char* acDirectoryName){
 }
 
 /**
- * Get an identifier of the PID namespace of the current process.
- *
- * The identifier is "<hostname>|<target of /proc/self/ns/pid>" (for instance
- * "zoofpm-0|pid:[4026532611]"). A PID stored by a process is only meaningful
- * for a process having the same identifier: ZOO-Kernel and ZOO-FPM may run
- * in separate containers or pods sharing the tmpPath directory. The host name
- * distinguishes hosts having the same namespace inode number (e.g. the
- * initial namespace), the namespace target distinguishes containers sharing
- * the host name (e.g. hostNetwork pods). On platforms where none of them is
- * available, pcBuffer is set to an empty string.
- *
- * @param pcBuffer the buffer to store the identifier
- * @param iLength the size of pcBuffer
- */
-void getPidNamespaceId(char* pcBuffer,size_t iLength){
-  if(pcBuffer==NULL || iLength==0)
-    return;
-  pcBuffer[0]=0;
-#ifndef WIN32
-  char acHostname[256];
-  char acNamespace[64];
-  if(gethostname(acHostname,sizeof(acHostname))!=0)
-    acHostname[0]=0;
-  acHostname[sizeof(acHostname)-1]=0;
-  ssize_t iRead=readlink("/proc/self/ns/pid",acNamespace,sizeof(acNamespace)-1);
-  if(iRead>0)
-    acNamespace[iRead]=0;
-  else
-    acNamespace[0]=0;
-  if(acHostname[0]!=0 || acNamespace[0]!=0)
-    snprintf(pcBuffer,iLength,"%s|%s",acHostname,acNamespace);
-#endif
-}
-
-/**
  * Get the IPv4 address of the current host.
  *
  * The address of the host name is used when it can be resolved, otherwise
@@ -1258,10 +1223,6 @@ int getHostAddress(char* pcBuffer,size_t iLength){
 /**
  * Read the content of the pid file of a job.
  *
- * The pid file contains the PID of the process running the job and, since
- * the PID namespace support, a second line with the PID namespace identifier
- * returned by getPidNamespaceId.
- *
  * @param pmsConf the maps containing the setting of the main.cfg file
  * @param pccJobId the job identifier
  * @return the content of the file (to be freed) or NULL if not available
@@ -1292,25 +1253,20 @@ char* readJobPidFile(maps* pmsConf,const char* pccJobId){
 }
 
 /**
- * Kill the process running a job if it runs in the current PID namespace.
+ * Kill the process running a job, using the PID stored in its pid file.
  *
- * @param pccJobId the job identifier
- * @param pccPidContent the content of the pid file of the job
+ * @param pccPidContent the content of the pid file of the job (may be NULL)
  */
-void killLocalJob(const char* pccJobId,const char* pccPidContent){
+void killLocalJob(const char* pccPidContent){
   if(pccPidContent==NULL)
     return;
-#ifndef WIN32
   int iJobPid=atoi(pccPidContent);
-  const char* pccNamespaceId=strchr(pccPidContent,'\n');
-  char acNamespaceId[384];
-  getPidNamespaceId(acNamespaceId,sizeof(acNamespaceId));
-  if(pccNamespaceId!=NULL && strcmp(pccNamespaceId+1,acNamespaceId)!=0)
-    ZOO_DEBUG("Job %s runs in another PID namespace (%s), not killed locally",pccJobId,pccNamespaceId+1);
-  else if(iJobPid>0)
-    kill(iJobPid,SIGKILL);
+  if(iJobPid<=1)
+    return;
+#ifndef WIN32
+  kill(iJobPid,SIGKILL);
 #else
-  HANDLE myZooProcess=OpenProcess(PROCESS_ALL_ACCESS,false,atoi(pccPidContent));
+  HANDLE myZooProcess=OpenProcess(PROCESS_ALL_ACCESS,false,iJobPid);
   TerminateProcess(myZooProcess,1);
   CloseHandle(myZooProcess);
 #endif
@@ -1321,18 +1277,14 @@ void killLocalJob(const char* pccJobId,const char* pccPidContent){
  *
  * The runDismiss service may be run by a ZOO-FPM after the files of the job
  * have been removed, so the information it needs is sent with the message:
- * dismiss_job_id (the job identifier), dismiss_pid_info (the content of the
- * pid file) and dismiss_run_id (the run_id from the lenv file of the job,
- * if any).
+ * dismiss_job_id (the job identifier) and dismiss_run_id (the run_id from
+ * the lenv file of the job, if any).
  *
  * @param pmsConf the maps containing the setting of the main.cfg file
  * @param pccJobId the job identifier
- * @param pccPidContent the content of the pid file of the job (may be NULL)
  */
-void addDismissInfoToLenv(maps* pmsConf,const char* pccJobId,const char* pccPidContent){
+void addDismissInfoToLenv(maps* pmsConf,const char* pccJobId){
   setMapInMaps(pmsConf,"lenv","dismiss_job_id",pccJobId);
-  if(pccPidContent!=NULL)
-    setMapInMaps(pmsConf,"lenv","dismiss_pid_info",pccPidContent);
   map* pmTmpPath = getMapFromMaps (pmsConf, "main", "tmpPath");
   if(pmTmpPath==NULL)
     return;
@@ -1422,7 +1374,6 @@ void runDismiss(maps* pmsConf,char* pid){
     return;
   }else{
     // We should send the Dismiss request to the target host if it differs
-    char* pcaPidContent=readJobPidFile(pmsConf,pid);
 #ifdef USE_AMQP
     int iDelegated=0;
     int eres=0;
@@ -1443,9 +1394,8 @@ void runDismiss(maps* pmsConf,char* pid){
     setMapInMaps(pmsInputs,"param","value",pccResult);
     setMapInMaps(pmsConf,"running_job","json",pccResult);
     setMapInMaps(pmsInputs,"param","mimeType","application/json");
-    addDismissInfoToLenv(pmsConf,pid,pcaPidContent);
+    addDismissInfoToLenv(pmsConf,pid);
     char* pcaTarget=NULL;
-#ifdef RELY_ON_DB
     int iWorkerPid=0;
     if(getJobWorker(pmsConf,pid,&pcaTarget,&iWorkerPid)==0){
       for(size_t i=0;pcaTarget[i]!=0;i++)
@@ -1461,14 +1411,13 @@ void runDismiss(maps* pmsConf,char* pid){
         setMapInMaps(pmsConf,"lenv","dismiss_worker_pid",acWorkerPid);
       }
     }
-#endif
     if(pcaTarget!=NULL){
       publish_amqp_msg_to(pmsConf,&eres,pmRequestInputs,pmsInputs,NULL,pcaTarget);
       if(eres==SERVICE_ACCEPTED){
-        ZOO_DEBUG("Dismiss request for job %s sent to %s",pid,pcaTarget);
+        ZOO_DEBUG(_("Dismiss request for job %s sent to %s"),pid,pcaTarget);
         iDelegated=1;
       }else
-        ZOO_WARNING("Unable to send the dismiss request for job %s to %s, remove it locally",pid,pcaTarget);
+        ZOO_WARNING(_("Unable to send the dismiss request for job %s to %s, remove its files only"),pid,pcaTarget);
       free(pcaTarget);
     }
     if(iDelegated==0)
@@ -1479,23 +1428,22 @@ void runDismiss(maps* pmsConf,char* pid){
     free(pmRequestInputs);
     json_object_put(pjoStatus);
     if(iDelegated==0){
-#endif
-      killLocalJob(pid,pcaPidContent);
       if(removeJobArtifacts(pmsConf,pid)!=0){
-        if(pcaPidContent!=NULL)
-          free(pcaPidContent);
         free(sid);
         return;
       }
-#ifdef USE_AMQP
-#ifdef RELY_ON_DB
       removeWorker(pmsConf,pid);
-#endif
     }
-#endif
-    if(pcaPidContent!=NULL){
+#else
+    char* pcaPidContent=readJobPidFile(pmsConf,pid);
+    killLocalJob(pcaPidContent);
+    if(pcaPidContent!=NULL)
       free(pcaPidContent);
+    if(removeJobArtifacts(pmsConf,pid)!=0){
+      free(sid);
+      return;
     }
+#endif
     if(e_type==NULL || strncasecmp(e_type->value,"json",4)!=0){
       map* statusInfo=createMap("JobID",pid);
       addToMap(statusInfo,"Status","Dismissed");

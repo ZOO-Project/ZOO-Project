@@ -1,12 +1,12 @@
 Version 2.1.1-dev
   * Add isSafeDollarQuotedValue to the sqlapi and use $q$ dollar-quoting in
   internal SQL queries; values that could break the quoting are rejected.
-  * C-API additions in sqlapi: removeWorker, releaseJobWorker, 
+  * C-API additions in sqlapi: removeWorker, releaseJobWorker,
   getDbCurrentTime, getJobWorker, isWorkerRecordCurrent.
   * C-API additions in service_internal_amqp: send_msg_to, getControlQueueName,
   bind_control_queue, release_amqp_after_fork, publish_amqp_msg_to.
-  * C-API additions in server_internal: getPidNamespaceId, getHostAddress, 
-  readJobPidFile, killLocalJob, addDismissInfoToLenv, removeJobArtifacts, 
+  * C-API additions in server_internal: getHostAddress, readJobPidFile,
+  killLocalJob, addDismissInfoToLenv, removeJobArtifacts,
   * Fix the getHostAddress / gethostbyname handling
   * ZOO-FPM worker closes its AMQP connection right after the ack, removing the
   head-of-line blocking

@@ -136,13 +136,8 @@ static void handleControlMessage(maps* pmsConf,char* pcMsg){
         ZOO_WARNING("Start time of this ZOO-FPM unknown, job %s not killed",pcaJobId);
       else if(iWorkerPid>1 &&
               isWorkerRecordCurrent(pmsaConf,pcaJobId,acAddress,iWorkerPid,pcaStartTime)==1){
-        if(kill(-iWorkerPid,SIGKILL)!=0){
+        if(kill(-iWorkerPid,SIGKILL)!=0)
           ZOO_WARNING("Unable to kill the process group %d: %s",iWorkerPid,strerror(errno));
-          char* pcaPidContent=readJobPidFile(pmsaConf,pcaJobId);
-          killLocalJob(pcaJobId,pcaPidContent);
-          if(pcaPidContent!=NULL)
-            free(pcaPidContent);
-        }
       }
       else
         ZOO_WARNING("The worker record of job %s was not created by this ZOO-FPM, not killed",pcaJobId);

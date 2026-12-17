@@ -25,6 +25,11 @@
 
 #ifndef ZOO_AMQP_H
 #define ZOO_AMQP_H 1
+
+#ifndef RELY_ON_DB
+#error "USE_AMQP requires RELY_ON_DB (the workers table identifies the ZOO-FPM running a job)"
+#endif
+
 #include "service.h"
 #include <stdint.h>
 
