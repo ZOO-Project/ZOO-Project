@@ -45,6 +45,22 @@ OGRDataSource
  **ppoZooDS = NULL;
 
 /**
+ * Number of slots allocated in ppoZooDS (the "ds_nb" counter of the [lenv]
+ * section goes down when a connection is closed, the array never shrinks)
+ */
+static int iZooDsSize = 0;
+
+/**
+ * Verify that a connection identifier corresponds to an allocated slot
+ *
+ * @param iConnectionId the connection identifier
+ * @return true if ppoZooDS[iConnectionId] can be accessed
+ */
+static bool isValidConnectionId(int iConnectionId){
+  return ppoZooDS!=NULL && iConnectionId>=0 && iConnectionId<iZooDsSize;
+}
+
+/**
  * Global OGRLayer pointer pointing to the lastest result set
  */
 OGRLayer *poZooResultSet = NULL;
@@ -168,15 +184,7 @@ int _init_sql(maps* pmsConf,const char* pccKey){
     setMapInMaps(pmsConf,"lenv","ds_nb",(const char*)pcaTmp);
     free(pcaTmp);
   }
-  if(ppoZooDS==NULL)
-    ppoZooDS=
-#if GDAL_VERSION_MAJOR >= 2
-      (GDALDataset**) malloc(sizeof(GDALDataset*))
-#else
-      (OGRDataSource**) malloc(sizeof(OGRDataSource*))
-#endif
-      ;
-  else
+  if(ppoZooDS==NULL || iZooDsNb+1>iZooDsSize){
     ppoZooDS=      
 #if GDAL_VERSION_MAJOR >= 2
       (GDALDataset**)realloc(ppoZooDS,(iZooDsNb+1)*sizeof(GDALDataset*))
@@ -184,7 +192,10 @@ int _init_sql(maps* pmsConf,const char* pccKey){
       (OGRDataSource**)realloc(ppoZooDS,(iZooDsNb+1)*sizeof(OGRDataSource*))
 #endif
       ;
-  
+    for(int i=iZooDsSize;i<iZooDsNb+1;i++)
+      ppoZooDS[i]=NULL;
+    iZooDsSize=iZooDsNb+1;
+  }
 #if GDAL_VERSION_MAJOR >= 2
   ppoZooDS[iZooDsNb] = (GDALDataset*) GDALOpenEx( pcaSqlInitString,
 				      GDAL_OF_UPDATE | GDAL_OF_VECTOR,
@@ -228,13 +239,13 @@ int init_sql(maps* pmsConf){
  * @param iConnectionId the connection identifier
  */
 void close_sql(maps* pmsConf,int iConnectionId){
-  if(iConnectionId<0)
+  if(!isValidConnectionId(iConnectionId))
     return;
-  if( poZooResultSet != NULL ){
+  if(poZooResultSet!=NULL && ppoZooDS[iConnectionId]!=NULL ){
     ppoZooDS[iConnectionId]->ReleaseResultSet( poZooResultSet );
     poZooResultSet=NULL;
   }
-  if(ppoZooDS!=NULL && ppoZooDS[iConnectionId]!=NULL){
+  if(ppoZooDS[iConnectionId]!=NULL){
 #if GDAL_VERSION_MAJOR >= 2
     GDALClose(ppoZooDS[iConnectionId]);
 #else
@@ -308,7 +319,7 @@ int checkUserName(map* pmUserName){
  * @return NULL in case of failure or an OGRLayer pointer if the query succeed.
  */
 OGRLayer *fetchSql(maps* pmsConf,int iConnectionId,const char* pcSqlQuery){
-  if(ppoZooDS==NULL || ppoZooDS[iConnectionId]==NULL)
+  if(!isValidConnectionId(iConnectionId) || ppoZooDS[iConnectionId]==NULL)
     return NULL;
   OGRLayer *poResult=NULL;
 #ifdef SQL_DEBUG
@@ -327,7 +338,8 @@ OGRLayer *fetchSql(maps* pmsConf,int iConnectionId,const char* pcSqlQuery){
  * @param poLayer the OGRLayer pointer to clean
  */
 void cleanFetchSql(maps* pmsConf,int iConnectionId,OGRLayer *poLayer){
-  if( poLayer != NULL ){
+  if(poLayer!=NULL && isValidConnectionId(iConnectionId) &&
+     ppoZooDS[iConnectionId]!=NULL ){
     ppoZooDS[iConnectionId]->ReleaseResultSet( poLayer );
     poLayer=NULL;
   }
@@ -342,7 +354,7 @@ void cleanFetchSql(maps* pmsConf,int iConnectionId,OGRLayer *poLayer){
  */
 int execSql(maps* pmsConf,int iConnectionId,const char* pcSqlQuery){
   int iResult=-1;
-  if(ppoZooDS == NULL || ppoZooDS[iConnectionId]==NULL)
+  if(!isValidConnectionId(iConnectionId) || ppoZooDS[iConnectionId]==NULL)
     return -1;
   poZooResultSet = ppoZooDS[iConnectionId]->ExecuteSQL( pcSqlQuery, NULL, NULL);
   if( poZooResultSet != NULL ){
@@ -359,7 +371,8 @@ int execSql(maps* pmsConf,int iConnectionId,const char* pcSqlQuery){
  * @return -1 in case of failure and 1 if the query succeed.
  */
 void cleanUpResultSet(const maps* pmsConf,int iConnectionId){
-  if( poZooResultSet != NULL ){
+  if(poZooResultSet!=NULL && isValidConnectionId(iConnectionId) &&
+     ppoZooDS[iConnectionId]!=NULL ){
     ppoZooDS[iConnectionId]->ReleaseResultSet( poZooResultSet );
     poZooResultSet=NULL;
   }

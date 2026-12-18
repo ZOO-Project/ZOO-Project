@@ -788,6 +788,18 @@ int _fetchService(registry* zooRegistry,maps** pmsConf,service** spService, map*
   service* s1=*spService;
   map* pmExecutionType=getMapFromMaps(m,"main","executionType");
   map* pmContinue=getMapFromMaps(m,"lenv","can_continue");
+#ifdef META_DB
+  int metadb_id=_init_sql(m,"metadb");
+  if(getMapFromMaps(m,"lenv","dbIssue")!=NULL || metadb_id<=0){
+    ZOO_ERROR("CONNECTING METADB");
+  }
+  if(metadb_id>0){
+    *spService=extractServiceFromDb(m,cIdentifier,0);
+    close_sql(m,metadb_id-1);
+    ZOO_TRACE("Disconnect from MetaDB");
+    s1=*spService;
+  }
+#endif
   map* import = getMapFromMaps (m, IMPORTSERVICE, cIdentifier);
   if (import != NULL && import->value != NULL) { 
     strncpy(tmps1, import->value, 1024);
@@ -799,7 +811,7 @@ int _fetchService(registry* zooRegistry,maps** pmsConf,service** spService, map*
 #ifdef DEBUG
     fprintf (stderr, "Trying to load %s\n", tmps1);
 #endif
-    if (strstr (cIdentifier, ".") != NULL)
+    if (strstr (cIdentifier, ".") != NULL && s1 == NULL)
       {
         setMapInMaps (m, "lenv", "oIdentifier", cIdentifier);
         char *identifier = zStrdup (cIdentifier);
@@ -819,17 +831,6 @@ int _fetchService(registry* zooRegistry,maps** pmsConf,service** spService, map*
   r_inputs = getMapFromMaps (m, "lenv", "Identifier");
 
 #ifdef META_DB
-  int metadb_id=_init_sql(m,"metadb");
-  //FAILED CONNECTING DB
-  if(getMapFromMaps(m,"lenv","dbIssue")!=NULL || metadb_id<=0){
-    ZOO_ERROR("CONNECTING METADB");
-  }
-  if(metadb_id>0){
-    *spService=extractServiceFromDb(m,cIdentifier,0);
-    close_sql(m,metadb_id-1);
-    ZOO_TRACE("Disconnect from MetaDB");
-    s1=*spService;
-  }
   if(s1!=NULL){
     inheritance(zooRegistry,spService);
 #ifdef USE_HPC_NESTEDOUTPUTS
@@ -1104,20 +1105,39 @@ int _fetchServicesForDescription(registry* zooRegistry, maps** ppmsConf, char* r
             }
           else if (strstr (corig, ".") != NULL)
             {
+#ifdef META_DB
+              int metadb_id=_init_sql(m,"metadb");
+              if(getMapFromMaps(m,"lenv","dbIssue")!=NULL || metadb_id<=0){
+                ZOO_ERROR("CONNECTING METADB");
+              }
+              service* s2=NULL;
+              if(metadb_id>0){
+                s2=extractServiceFromDb(m,corig,0);
+                close_sql(m,metadb_id-1);
+              }
+              if(s2!=NULL){
+                inheritance(zooRegistry,&s2);
+#ifdef USE_HPC_NESTEDOUTPUTS
+                addNestedOutputs(&s2);
+#endif
+                func (zooRegistry,m, doc, n, s2);
+                freeService (&s2);
+                free (s2);
+                s2 = NULL;
+                hasVal = 1;
+              }else{
+#endif
               parseIdentifier (m, conf_dir, corig, buff1);
               map *tmpMap = getMapFromMaps (m, "lenv", "metapath");
               if (tmpMap != NULL)
                 addToMap (request_inputs, "metapath", tmpMap->value);
               map *tmpMapI = getMapFromMaps (m, "lenv", "Identifier");
-              /**
-               * No support for dot in service name stored in metadb!?
-               #ifdef META_DB
-               service* s2=extractServiceFromDb(m,tmpMapI->value,0);
-               if(s2==NULL){
-               #endif
-              */
               s1 = createService();
-              t = readServiceFile (m, buff1, &s1, tmpMapI->value);
+              if (tmpMapI == NULL){
+                setMapInMaps (m, "lenv", "message", _("Invalid identifier"));
+                t=-1;
+              }else
+                t = readServiceFile (m, buff1, &s1, tmpMapI->value);
               if (t < 0)
                 {
                   fflush (stdout);
@@ -1154,6 +1174,9 @@ int _fetchServicesForDescription(registry* zooRegistry, maps** ppmsConf, char* r
               scount++;
               hasVal = 1;
               setMapInMaps (m, "lenv", "level", "0");
+#ifdef META_DB
+              }
+#endif
             }
           else
             {
@@ -3112,6 +3135,31 @@ int runRequest(map** inputs) {
     //
     map* deployServiceProvider=getMapFromMaps(pmsaConfig,"servicesNamespace","deploy_service_provider");
     map* undeployServiceProvider=getMapFromMaps(pmsaConfig,"servicesNamespace","undeploy_service_provider");
+    if(((strncasecmp(cgiRequestMethod,"DELETE",6)==0 ||
+        strncasecmp(cgiRequestMethod,"PUT",3)==0))
+        && strstr(cgiQueryString,"/processes/")!=NULL
+        && strlen(strstr(cgiQueryString,"/processes/"))>11
+        && isValidProcessId(strstr(cgiQueryString,"/processes/")+11)==0){
+      setMapInMaps(pmsaConfig,"lenv","status_code","404");
+      map* pmaError=createMap("code","NoSuchProcess");
+      addToMap(pmaError,"message",_("The specified process does not exist."));
+      localPrintExceptionJ(&pmsaConfig,pmaError);
+      freeMaps(&pmsaConfig);
+      free(pmsaConfig);
+      free (REQUEST);
+      freeMap(&pmaError);
+      free(pmaError);
+      if(getMap(request_inputs,"shouldFree")!=NULL){
+        freeMap(&request_inputs);
+        free(request_inputs);
+        request_inputs=NULL;
+      }
+      freeMap (inputs);
+      free (*inputs);
+      *inputs=NULL;
+      free(pcaCgiQueryString);
+      return 1;
+    }
     //Change REQUEST_TYPE in case of Deploy/Undeploy of a Process
     if(strncasecmp(cgiRequestMethod,"DELETE",6)==0
        && strstr(cgiQueryString,"/processes/")!=NULL){
@@ -4803,6 +4851,16 @@ int runRequest(map** inputs) {
             map* pmDeployed=getMapFromMaps(pmsaConfig,"lenv","deployedServiceId");
             map* pmToDeploy=getMapFromMaps(pmsaConfig,"lenv","toDeploy");
             map* pmRootUrl=getMapFromMaps(pmsaConfig,"openapi","rootUrl");
+            if(pmDeployed!=NULL && isValidProcessId(pmDeployed->value)==0){
+              ZOO_ERROR("Invalid deployed process identifier, no file written");
+              map* pmaError=createMap("code","InvalidParameterValue");
+              addToMap(pmaError,"message",_("The deployed process identifier is not valid."));
+              localPrintExceptionJ(&pmsaConfig,pmaError);
+              freeMap(&pmaError);
+              free(pmaError);
+              pmDeployed=NULL;
+              pmToDeploy=NULL;
+            }
             if(pmToDeploy!=NULL && pmDeployed!=NULL &&
                strcmp(pmToDeploy->value,pmDeployed->value)!=0){
               char newPath[1024];
@@ -4848,6 +4906,9 @@ int runRequest(map** inputs) {
                           addToMap(pmsCurrent->content,pmContent->name,pmContent->value);
                       pmContent=pmContent->next;
                     }
+                    addMapsToMaps(&pmsOutputsBis,pmsCurrent);
+                    freeMaps(&pmsCurrent);
+                    free(pmsCurrent);
                     pmsItem=pmsItem->next;
                   }
                   publish_amqp_msg(pmsaConfig,&eres,request_inputs,request_input_real_format,pmsOutputsBis);
@@ -4977,6 +5038,12 @@ int runRequest(map** inputs) {
             json_object_put(res3);
             free(orig);
             free(pcaCgiQueryString);
+            map* pmTest=getMap(request_inputs,"shouldFree");
+            if(pmTest!=NULL && strcmp(pmTest->value,"true")==0){
+              freeMap(&request_inputs);
+              free(request_inputs);
+              request_inputs=NULL;
+            }
             return 1;
           }
           json_object_put(res);

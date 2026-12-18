@@ -5029,7 +5029,7 @@ extern "C" {
         len=atoi(pmLength->value);
       for(int i=0;i<len;i++){
         map* pmFilterService=getMapArray(pmsFilter->content,"service",i);
-        if(pmFilterService!=NULL && strstr(pmFilterService->value,pcService)!=NULL)
+        if(pmFilterService!=NULL && strcmp(pmFilterService->value,pcService)==0)
           return true;
       }
     }

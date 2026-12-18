@@ -1016,7 +1016,7 @@ void runGetStatus(maps** ppmsConf,char* pid,char* req){
   maps* pmsConf=*ppmsConf;
   map* r_inputs = getMapFromMaps (pmsConf, "main", "tmpPath");
   map* e_type = getMapFromMaps (pmsConf, "main", "executionType");
-  char *sid=getStatusId(pmsConf,pid);
+  char *sid=(isValidUuid(pid)==1)?getStatusId(pmsConf,pid):NULL;
   if(sid==NULL){
     if(e_type==NULL || strncasecmp(e_type->value,"json",4)!=0)
       errorException (ppmsConf, _("The JobID from the request does not match any of the Jobs running on this server"),
@@ -1361,7 +1361,7 @@ int removeJobArtifacts(maps* pmsConf,char* pid){
 void runDismiss(maps* pmsConf,char* pid){
   map* r_inputs = getMapFromMaps (pmsConf, "main", "tmpPath");
   map* e_type = getMapFromMaps (pmsConf, "main", "executionType");
-  char *sid=getStatusId(pmsConf,pid);
+  char *sid=(isValidUuid(pid)==1)?getStatusId(pmsConf,pid):NULL;
   if(sid==NULL){
     if(e_type==NULL || strncasecmp(e_type->value,"json",4)!=0)
       errorException (&pmsConf, _("The JobID from the request does not match any of the Jobs running on this server"),

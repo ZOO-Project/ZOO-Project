@@ -3374,7 +3374,12 @@ void printRawdataOutputs(maps** ppmsConf,service* s,maps* outputs){
     printf("--%s--\r\n",pcaBoundary);
     free(pcaBoundary);
   }
-  else printRawdataOutput(ppmsConf,outputs);
+  else if(outputs!=NULL)
+    printRawdataOutput(ppmsConf,outputs);
+  else{
+    setMapInMaps(*ppmsConf,"headers","status","204 No Content");
+    printHeaders(ppmsConf);
+  }
 }
 
 /**

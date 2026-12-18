@@ -108,12 +108,15 @@ int isValidSessionId(const char* pccSessId){
  * It must:
  *  - be non-NULL and non-empty,
  *  - not exceed 256 characters,
- *  - only contain characters from [A-Za-z0-9._:-].
+ *  - only contain characters from [A-Za-z0-9._:-],
+ *  - must not start with a dot ('.') character.
  *
  * @param pccPid the string to validate (null-terminated)
  * @return 1 if the process identifier is valid, 0 otherwise
  */
 int isValidProcessId(const char *pccPid){
+  if(pccPid!=NULL && pccPid[0]=='.')
+    return 0;
   return isValidToken(pccPid,256,
                       ZOO_ALNUM_CHARS "._:-");
 }

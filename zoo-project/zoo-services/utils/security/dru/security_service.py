@@ -51,8 +51,24 @@ def securityIn(conf,inputs,outputs):
                 zoo.error("dru.securityIn has failed")
                 return res
     except Exception as e:
-        if "servicesNamespace" in conf and "debug" in conf["servicesNamespace"]:
-            zoo.error(f"No JWT service available: {str(e)}")
+        # Never continue without the identity when the JWT service is enabled
+        zoo.error(f"dru.securityIn: the JWT service failed: {str(e)}")
+        if "lenv" not in conf:
+            conf["lenv"]={}
+        if isinstance(e,ImportError):
+            sStatus="500 Internal Server Error"
+            conf["lenv"]["code"]="NoApplicableCode"
+            conf["lenv"]["message"]=zoo._("The authentication service is not available.")
+        else:
+            sStatus="401 Unauthorized"
+            conf["lenv"]["code"]="Unauthorized"
+            conf["lenv"]["message"]=zoo._("Unable to verify the authentication.")
+        conf["lenv"]["status"]=sStatus
+        if "headers" in conf:
+            conf["headers"]["status"]=sStatus
+        else:
+            conf["headers"]={"status":sStatus}
+        return zoo.SERVICE_FAILED
     rPath=conf["servicesNamespace"]["path"]+"/"
     authenticated_user=None
     if "auth_env" in conf and "user" in conf["auth_env"]:

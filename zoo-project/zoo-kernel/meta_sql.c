@@ -300,6 +300,8 @@ int fillMetadata(int iDbId,maps* conf,map** metadata,const char* dref){
         }
       }
     }
+    if(pcaLastKey!=NULL)
+      free(pcaLastKey);
     res++;
     OGRFeature::DestroyFeature( meta );
   }
@@ -380,6 +382,8 @@ int fillLiteralData(int iDbId,maps* pmsConf,elements* in,OGRFeature  *input,cons
         p->next=getIoType(io,fields);
       }
     }
+    if(in->format!=NULL)
+      free(in->format);
     in->format=strdup("LiteralData");
     res++;
     OGRFeature::DestroyFeature( io );
@@ -388,15 +392,16 @@ int fillLiteralData(int iDbId,maps* pmsConf,elements* in,OGRFeature  *input,cons
   char* pcaJson=zStrdup(input->GetFieldAsString( 6 ));
   if(strlen(pcaJson)>0){
     json_object* pjoFields = parseJson(pmsConf,pcaJson);
-    free(pcaJson);
     if(pjoFields!=NULL){
       json_object* pjoFormat=NULL;
       if(json_object_object_get_ex(pjoFields,"format",&pjoFormat)!=FALSE){
         if(in->defaults!=NULL)
           addToMap(in->defaults->content,"format",json_object_get_string(pjoFormat));
       }
+      json_object_put(pjoFields);
     }
   }
+  free(pcaJson);
 #endif
   cleanFetchSql(pmsConf,iDbId-1,ios);
   return res;
@@ -437,6 +442,8 @@ int fillComplexData(int iDbId,maps* conf,elements* in,OGRFeature  *input,const c
         p->next=getIoType(io,fields);
       }
     }
+    if(in->format!=NULL)
+      free(in->format);
     in->format=strdup("ComplexData");
     res++;
     OGRFeature::DestroyFeature( io );
@@ -688,6 +695,7 @@ int fetchServicesFromDb(registry* reg,maps* conf, void* doc0, void* n0,
   filterJobByUser(conf,&pcaClause,pcEmpty);
   char* pcaQuery=(char*)malloc((META_SERVICES_LIST_ALL_LENGTH+strlen(pcaClause)+21)*sizeof(char));
   sprintf(pcaQuery,"%s WHERE %s",META_SERVICES_LIST_ALL,pcaClause);
+  free(pcaClause);
   OGRLayer *res=fetchSql(conf,iDbId-1,pcaQuery);
   free(pcaQuery);
   if(res!=NULL){
@@ -697,6 +705,12 @@ int fetchServicesFromDb(registry* reg,maps* conf, void* doc0, void* n0,
     while( poFeature != NULL ){
       if(compareCnt(conf,"serviceCntSkip","eupper") && compareCnt(conf,"serviceCntLimit","lower")){
         service* s=extractServiceFromDb(conf,poFeature->GetFieldAsString( 1 ),minimal);
+        if(s==NULL){
+          ZOO_WARNING("Skipping the process with an invalid identifier stored in metadb");
+          OGRFeature::DestroyFeature( poFeature );
+          poFeature = res->GetNextFeature();
+          continue;
+        }
 #ifdef USE_HPC_NESTEDOUTPUTS
         addNestedOutputs(&s);
 #endif

@@ -145,6 +145,19 @@ class JWTSecurityService:
             },
         )
 
+def setAuthError(main_conf,status,code,message):
+    """Set the error to be returned and return SERVICE_FAILED"""
+    if "lenv" not in main_conf:
+        main_conf["lenv"] = {}
+    main_conf["lenv"]["message"]=message
+    main_conf["lenv"]["code"]=code
+    main_conf["lenv"]["status"]=status
+    if "headers" in main_conf:
+        main_conf["headers"]["status"]=status
+    else:
+        main_conf["headers"]={"status":status}
+    return zoo.SERVICE_FAILED
+
 def securityIn(main_conf,inputs,outputs):
     if "servicesNamespace" in main_conf and "debug" in main_conf["servicesNamespace"]:
         zoo.info("JWT securityIn!")
@@ -153,10 +166,15 @@ def securityIn(main_conf,inputs,outputs):
     for i in main_conf["renv"].keys():
         if "HTTP_AUTHORIZATION" in i:
             zoo.info("HTTP Authorization header found")
-            sToken=main_conf["renv"][i].split(' ')[1]
+            aAuthorization=main_conf["renv"][i].split(' ',1)
+            if len(aAuthorization)<2 or aAuthorization[1].strip()=="":
+                zoo.error("Authorization header without credentials")
+                return setAuthError(main_conf,"401 Unauthorized","Unauthorized",
+                                    zoo._("Invalid Authorization header (jwt.securityIn)."))
+            sToken=aAuthorization[1].strip()
             if sToken.count(".")>=2:
                 zoo.info("JWT token found") 
-                cJWT=main_conf["renv"][i].split(' ')[1]
+                cJWT=sToken
                 if "osecurity" in main_conf and "realm" in main_conf["osecurity"]:
                     if main_conf["renv"][i].count("oidc/"+main_conf["osecurity"]["realm"]+"/")>0:
                         cJWT=cJWT.replace("oidc/"+main_conf["osecurity"]["realm"]+"/","")
@@ -194,19 +212,6 @@ def securityIn(main_conf,inputs,outputs):
                 myKeys=list(jsonObj.keys())
                 for k in jsonObj.keys():
                     if k.count("username")>0 or k.count("user_name")>0:
-                        if "osecurity" in main_conf and \
-                           "allowed_users" in main_conf["osecurity"] and \
-                           "preferred_username" in jsonObj and \
-                           main_conf["osecurity"]["allowed_users"].split(",").count(jsonObj["preferred_username"])==0:
-                            if "lenv" not in main_conf:
-                                main_conf["lenv"] = {}
-                            main_conf["lenv"]["message"]=zoo._("You are not authorized to perform the requested operation on the resource (jwt.securityIn).")
-                            main_conf["lenv"]["code"]="Forbidden"
-                            main_conf["lenv"]["status"]="403 Forbidden"
-                            if "headers" in main_conf:
-                                main_conf["headers"]["status"]="403 Forbidden"
-                            else:
-                                main_conf["headers"]={"status":"403 Forbidden"}
                         main_conf["auth_env"]={"user": jsonObj[k] }
                         break
                 if "auth_env" not in main_conf:
@@ -214,6 +219,8 @@ def securityIn(main_conf,inputs,outputs):
                 if "email" in jsonObj.keys():
                     main_conf["auth_env"]["email"]=jsonObj["email"]
                 for l in range(len(myKeys)):
+                    if myKeys[l] in ("user","jwt"):
+                        continue
                     main_conf["auth_env"][myKeys[l]]=str(jsonObj[myKeys[l]])
                 main_conf["auth_env"]["jwt"]=cJWT
                 if "lenv" not in main_conf:
@@ -235,9 +242,14 @@ def securityIn(main_conf,inputs,outputs):
                                 print(traceback.format_exc())
                     headers = {"Authorization" : "Basic "+b64, "Acccept": "application/json","Content-Type": "application/x-www-form-urlencoded"}
                     data= {"token": sToken,"token_type_hint": "access_token"}
-                    response=requests.post("https://www.authenix.eu/oauth/tokeninfo",data=data,headers=headers)
-                    userObject=json.loads(response.text)
-                    if userObject["active"] and "sub" in userObject:
+                    try:
+                        response=requests.post("https://www.authenix.eu/oauth/tokeninfo",data=data,headers=headers)
+                        userObject=json.loads(response.text)
+                    except Exception as e:
+                        zoo.error(f"Token introspection error: {e}")
+                        return setAuthError(main_conf,"401 Unauthorized","Unauthorized",
+                                            zoo._("Token introspection error (jwt.securityIn)."))
+                    if userObject.get("active") and "sub" in userObject:
                         if "auth_env" not in main_conf:
                             main_conf["auth_env"] = {}
                         main_conf["auth_env"]={"user": userObject["sub"]}
@@ -245,8 +257,16 @@ def securityIn(main_conf,inputs,outputs):
                 else:
                     if "osecurity" in main_conf and "userinfoUrl" in main_conf["osecurity"]:
                         headers = {"Authorization" : "Bearer "+sToken, "Acccept": "application/json"}
-                        response=requests.get(main_conf["osecurity"]["userinfoUrl"],headers=headers)
-                        userObject=json.loads(response.text)
+                        try:
+                            response=requests.get(main_conf["osecurity"]["userinfoUrl"],headers=headers)
+                            userObject=json.loads(response.text)
+                        except Exception as e:
+                            zoo.error(f"User info retrieval error: {e}")
+                            return setAuthError(main_conf,"401 Unauthorized","Unauthorized",
+                                                zoo._("User info retrieval error (jwt.securityIn)."))
+                        if not isinstance(userObject,dict):
+                            return setAuthError(main_conf,"401 Unauthorized","Unauthorized",
+                                                zoo._("User info retrieval error (jwt.securityIn)."))
                         if "auth_env" not in main_conf:
                             main_conf["auth_env"] = {}
                         main_conf["auth_env"]={"jwt": sToken}
@@ -260,6 +280,15 @@ def securityIn(main_conf,inputs,outputs):
                             main_conf["auth_env"]["user"]=main_conf["auth_env"]["user_name"]
                             hasAuth=True
             break
+    if hasAuth and "osecurity" in main_conf and "allowed_users" in main_conf["osecurity"]:
+        aAllowedUsers=[u.strip() for u in main_conf["osecurity"]["allowed_users"].split(",") if u.strip()!=""]
+        sIdentity=None
+        if "auth_env" in main_conf:
+            sIdentity=main_conf["auth_env"].get("preferred_username",main_conf["auth_env"].get("user"))
+        if sIdentity is None or str(sIdentity) not in aAllowedUsers:
+            zoo.error(f"User {sIdentity} is not in allowed_users")
+            return setAuthError(main_conf,"403 Forbidden","Forbidden",
+                                zoo._("You are not authorized to perform the requested operation on the resource (jwt.securityIn)."))
     if "auth_env" in main_conf and "user" in main_conf["auth_env"]:
         # Ensure no other SERVICES_NAMESPACE variable is set
         for a in main_conf["auth_env"].keys():

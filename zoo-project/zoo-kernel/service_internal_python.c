@@ -377,6 +377,8 @@ void PythonZooReport(maps** main_conf,const char* module,int load){
   const
 #endif
     char *pStrErrorMessage = PyString_AsString(pvalue);
+  if(pStrErrorMessage==NULL)
+    PyErr_Clear();
   const char *tmp0=_("Python module %s cannot be loaded. Message: %s\n");
   
   iZooLogLevel=ZOO_DEBUG_LEVEL_ERROR;
@@ -408,11 +410,14 @@ void PythonZooReport(maps** main_conf,const char* module,int load){
     pModule = PyImport_Import(pName);
     pArgs = PyTuple_New(1);
     PyTuple_SetItem(pArgs, 0, ptraceback);
-    pFunc = PyObject_GetAttrString(pModule,"format_tb");
-    pValue = PyObject_CallObject(pFunc, pArgs);
+    pFunc = (pModule!=NULL)?PyObject_GetAttrString(pModule,"format_tb"):NULL;
+    pValue = (pFunc!=NULL)?PyObject_CallObject(pFunc, pArgs):NULL;
     trace=NULL;
-    trace=PyObject_Str(pValue);
-    if(PyString_Check(trace)){
+    if(pValue!=NULL)
+      trace=PyObject_Str(pValue);
+    if(trace==NULL)
+      PyErr_Clear();
+    if(trace!=NULL && PyString_Check(trace)){
       if(pbt!=NULL)
         free(pbt);
       const char* format=_("%s\nUnable to run your python process properly. Please check the following messages : %s");
@@ -423,7 +428,7 @@ void PythonZooReport(maps** main_conf,const char* module,int load){
       if(pbt!=NULL)
         free(pbt);
       const char* format=_("%s \n Unable to run your python process properly. Unable to provide any further information.");
-      pbt=(char*)malloc((strlen(format)+strlen(tpbt)+strlen(PyString_AsString(trace))+1)*sizeof(char));
+      pbt=(char*)malloc((strlen(format)+strlen(tpbt)+1)*sizeof(char));
       sprintf(pbt,format,tpbt);
     }
     free(tpbt);

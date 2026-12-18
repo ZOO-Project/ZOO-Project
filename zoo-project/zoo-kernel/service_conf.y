@@ -517,6 +517,10 @@ ETag
      || strcmp($3,"ComplexOutput")==0 || strcmp($3,"LiteralOutput")==0){
     if(current_element->format==NULL)
       current_element->format=zStrdup($3);
+    if(current_content!=NULL){
+      freeMap(&current_content);
+      free(current_content);
+    }
     current_content=NULL;
   }
   if(strcmp($3,"Default")==0){

@@ -127,7 +127,7 @@ class Process:
                     root_metadata[item.replace(search_str,"https://schema.org/")]=cwl[item]
 
         id = re.sub(".*#", '', workflow.id)
-        if not cls.isValidVaIdentifier(id):
+        if not cls.isValidIdentifier(id):
             raise ValueError(f"Invalid workflow identifier: {id}")
         process = Process(
             identifier=id,
@@ -145,15 +145,20 @@ class Process:
 
         return process
 
-    _FORBIDDEN_CONTENT = (",", "$q$", "$$", ";")
+    _VALID_IDENTIFIER = re.compile(r"(?!\.)[A-Za-z0-9._:-]{1,256}")
 
     @classmethod
-    def isValidVaIdentifier(cls, identifier_name):
-        for a in cls._FORBIDDEN_CONTENT:
-            if a in identifier_name:
-                msg = f"Service identifier {identifier_name} contains a forbidden character: {a}"
-                zoo.error(msg)
-                raise ValueError(msg)
+    def isValidIdentifier(cls, identifier_name):
+        if not isinstance(identifier_name, str) or \
+           cls._VALID_IDENTIFIER.fullmatch(identifier_name) is None or \
+           identifier_name.startswith("."):
+            msg = (
+                f"Invalid service identifier: {identifier_name}. "
+                "It must be a string containing only characters from [A-Za-z0-9._:-], "
+                "and must not start with a dot ('.')."
+            )
+            zoo.error(msg)
+            raise ValueError(msg)
         return True
 
     @staticmethod
@@ -458,7 +463,7 @@ class Process:
         myInputs = self.cwl2ogc_converter.get_inputs()
         for input in myInputs:
             # zoo.debug(str(myInputs[input]))
-            if not Process.isValidVaIdentifier(input):
+            if not Process.isValidIdentifier(input):
                 raise ValueError(f"Invalid input identifier: {input}")
 
             self.sql_handle_io(cur,myInputs[input],input,"Input")
@@ -490,7 +495,7 @@ class Process:
         myOutputs = self.cwl2ogc_converter.get_outputs()
         for output in myOutputs:
             # zoo.debug(str(myOutputs[output]))
-            if not Process.isValidVaIdentifier(output):
+            if not Process.isValidIdentifier(output):
                 raise ValueError(f"Invalid output identifier: {output}")
             self.sql_handle_io(cur,myOutputs[output],output,"Output")
             cur.execute(
@@ -739,6 +744,7 @@ class Services(object):
 
     def get_process_identifier(self):
         process_identifier = self.conf["lenv"]["deployedServiceId"]
+        Process.isValidIdentifier(process_identifier)
         return process_identifier
 
     @staticmethod
