@@ -122,6 +122,49 @@ int isValidProcessId(const char *pccPid){
 }
 
 /**
+ * Verify if a service must not be invoked through a WPS request.
+ *
+ * The services are listed in the [hidden_wps_services] section of the
+ * main.cfg file (length, service, service_1, ...). The comparison is
+ * case-insensitive (the zcfg file lookup of DescribeProcess is). The
+ * "Deploy" and "Replace" entries also designate the service set as
+ * deploy_service_provider in the [servicesNamespace] section, the
+ * "Undeploy" entry the one set as undeploy_service_provider.
+ *
+ * @param pmsConf the maps containing the settings of the main.cfg file
+ * @param pccService the service identifier
+ * @return 1 if the service is hidden for WPS requests, 0 otherwise
+ */
+int isHiddenWpsService(maps* pmsConf,const char* pccService){
+  maps* pmsHidden=getMaps(pmsConf,"hidden_wps_services");
+  if(pmsHidden==NULL || pccService==NULL)
+    return 0;
+  map* pmDeploy=getMapFromMaps(pmsConf,"servicesNamespace","deploy_service_provider");
+  map* pmUndeploy=getMapFromMaps(pmsConf,"servicesNamespace","undeploy_service_provider");
+  int iLen=1;
+  map* pmLength=getMap(pmsHidden->content,"length");
+  if(pmLength!=NULL)
+    iLen=atoi(pmLength->value);
+  for(int i=0;i<iLen;i++){
+    map* pmService=getMapArray(pmsHidden->content,"service",i);
+    if(pmService==NULL || pmService->value==NULL)
+      continue;
+    if(strcasecmp(pmService->value,pccService)==0)
+      return 1;
+    if(pmDeploy!=NULL &&
+       (strcasecmp(pmService->value,"Deploy")==0 ||
+        strcasecmp(pmService->value,"Replace")==0) &&
+       strcasecmp(pmDeploy->value,pccService)==0)
+      return 1;
+    if(pmUndeploy!=NULL &&
+       strcasecmp(pmService->value,"Undeploy")==0 &&
+       strcasecmp(pmUndeploy->value,pccService)==0)
+      return 1;
+  }
+  return 0;
+}
+
+/**
  * Verify if a string is a valid date-time.
  *
  * A date-time string must:

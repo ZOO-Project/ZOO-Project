@@ -2268,6 +2268,57 @@ void setSecurityFlags(maps* pmsConf,char* pcCgiQueryString){
 #define localPrintExceptionJ localPrintException
 
 /**
+ * Verify that a WPS request does not target a service listed in the
+ * [hidden_wps_services] section of the main.cfg file.
+ *
+ * A hidden service can only be executed through WPS when the request comes
+ * from an internal redirect of the web server (e.g. the htaccess RewriteRule
+ * used to display the HTML pages): the ZOO_WPS_INTERNAL environment variable
+ * (REDIRECT_ZOO_WPS_INTERNAL after a mod_rewrite internal redirect) must then
+ * contain the service identifier. A client cannot set environment variables
+ * (HTTP headers are prefixed with HTTP_).
+ *
+ * @param ppmsConf the maps pointing to the main.cfg file content
+ * @param pccIdentifiers the comma-separated list of service identifiers
+ * @param bAllowInternal accept internal redirects (Execute requests)
+ * @return 0 if the request can continue, 1 if an exception was printed
+ */
+static int checkHiddenWpsServices(maps** ppmsConf,const char* pccIdentifiers,bool bAllowInternal){
+  if(pccIdentifiers==NULL || getMaps(*ppmsConf,"hidden_wps_services")==NULL)
+    return 0;
+  char* pcaIdentifiers=zStrdup(pccIdentifiers);
+  char* pcSavePtr=NULL;
+  char* pcToken=strtok_r(pcaIdentifiers,",",&pcSavePtr);
+  while(pcToken!=NULL){
+    if(isHiddenWpsService(*ppmsConf,pcToken)==1){
+      bool bInternal=false;
+      if(bAllowInternal){
+        const char* aacVariables[]={"REDIRECT_ZOO_WPS_INTERNAL","ZOO_WPS_INTERNAL",NULL};
+        for(int i=0;aacVariables[i]!=NULL;i++){
+          char* pcValue=getenv(aacVariables[i]);
+          if(pcValue!=NULL && strcasecmp(pcValue,pcToken)==0)
+            bInternal=true;
+        }
+      }
+      if(!bInternal){
+        ZOO_WARNING("WPS request for the hidden service %s rejected",pcToken);
+        char *pcaMessage=(char*)malloc((2048+strlen(pcToken))*sizeof(char));
+        sprintf(pcaMessage,
+                _("The value for <identifier> seems to be wrong (%s). Please specify one of the processes in the list returned by a GetCapabilities request."),
+                pcToken);
+        errorException(ppmsConf,pcaMessage,"InvalidParameterValue","identifier");
+        free(pcaMessage);
+        free(pcaIdentifiers);
+        return 1;
+      }
+    }
+    pcToken=strtok_r(NULL,",",&pcSavePtr);
+  }
+  free(pcaIdentifiers);
+  return 0;
+}
+
+/**
  * Invoke the execution of the security module in case security is activated
  *
  * @param ppmsConf the maps pointing to the main.cfg file content
@@ -5454,6 +5505,20 @@ int runRequest(map** inputs) {
 
               r_inputs = getMap (request_inputs, "Identifier");
 
+              if(checkHiddenWpsServices(&pmsaConfig,r_inputs->value,false)!=0){
+                xmlFreeDoc (doc);
+                closedir (dirp);
+                freeMaps (&pmsaConfig);
+                free (pmsaConfig);
+                if(zooRegistry!=NULL){
+                  freeRegistry(&zooRegistry);
+                  free(zooRegistry);
+                }
+                free (REQUEST);
+                free (SERVICE_URL);
+                return 1;
+              }
+
               int t=fetchServicesForDescription(zooRegistry, &pmsaConfig, r_inputs->value,
                                           printDescribeProcessForProcess,
                                           (void*) doc, (void*) n, conf_dir,
@@ -5558,6 +5623,17 @@ int runRequest(map** inputs) {
     s1 = NULL;
 
     r_inputs = getMap (request_inputs, "Identifier");
+    if(checkHiddenWpsServices(&pmsaConfig,r_inputs->value,true)!=0){
+      freeMaps(&pmsaConfig);
+      free(pmsaConfig);
+      if(zooRegistry!=NULL){
+        freeRegistry(&zooRegistry);
+        free(zooRegistry);
+      }
+      free (REQUEST);
+      free (SERVICE_URL);
+      return 1;
+    }
 
     if(fetchService(zooRegistry,&pmsaConfig,&s1,request_inputs,conf_dir_,r_inputs->value,printExceptionReportResponse)!=0){
       // Service not found clear memory

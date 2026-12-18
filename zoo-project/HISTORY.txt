@@ -1,4 +1,14 @@
 Version 2.1.1-dev
+  * Add [hidden_wps_services] section to the main.cfg file: the listed
+  services (case-insensitive; Deploy / Replace and Undeploy designate the
+  deploy_service_provider and undeploy_service_provider services) are not
+  listed in WPS GetCapabilities / DescribeProcess all, and WPS DescribeProcess
+  and Execute requests targeting them return the same exception as an unknown
+  process.
+  * WPS Execute of a hidden service is only accepted for internal redirects of
+  the web server setting the ZOO_WPS_INTERNAL environment variable
+  (REDIRECT_ZOO_WPS_INTERNAL after a mod_rewrite internal redirect) to the
+  service identifier.
   * Add isSafeDollarQuotedValue to the sqlapi and use $q$ dollar-quoting in
   internal SQL queries; values that could break the quoting are rejected.
   * C-API additions in sqlapi: removeWorker, releaseJobWorker,

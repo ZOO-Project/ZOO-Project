@@ -892,6 +892,8 @@ xmlNodePtr printGetCapabilitiesHeader(xmlDocPtr doc,maps* pmsConf,const char* ve
  * @return the generated wps:ProcessOfferings xmlNodePtr 
  */
 void printGetCapabilitiesForProcess(registry *reg, maps* pmsConf,void* doc0,void* nc0,service* serv){
+  if(serv!=NULL && isHiddenWpsService(pmsConf,serv->name)==1)
+    return;
   xmlNsPtr ns,ns_ows,ns_xml,ns_xlink;
   xmlDocPtr doc=(xmlDocPtr) doc0;
   xmlNodePtr nc=(xmlNodePtr) nc0;
@@ -1258,6 +1260,8 @@ void addInheritedMetadata(xmlNodePtr n,xmlNsPtr ns_ows,xmlNsPtr ns_xlink,registr
  * @return the generated wps:ProcessOfferings xmlNodePtr 
  */
 void printDescribeProcessForProcess(registry *reg, maps* pmsConf,void* doc0,void* nc0,service* serv){
+  if(serv!=NULL && isHiddenWpsService(pmsConf,serv->name)==1)
+    return;
   xmlNsPtr ns,ns_ows,ns_xlink;
   xmlNodePtr n,nc1;
   xmlDocPtr doc=(xmlDocPtr) doc0;

@@ -1072,6 +1072,7 @@ do {\
   ZOO_DLL_EXPORT int isValidSessionId(const char*);
   ZOO_DLL_EXPORT int isValidProcessId(const char*);
   ZOO_DLL_EXPORT int isValidDateTime(const char*);
+  ZOO_DLL_EXPORT int isHiddenWpsService(maps*,const char*);
 
   // knut : function for pre-allocated memory for a map value;
   // processing algorithms may be able to write directly to this space, thereby avoiding unneccesary copying of data
