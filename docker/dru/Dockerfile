@@ -1,9 +1,10 @@
-FROM golang:1.26.10 AS kubectl-build
+ARG GOLANG_VERSION=1.26.12
+FROM golang:${GOLANG_VERSION} AS kubectl-build
 ARG KUBECTL_VERSION=v1.35.0
-ARG XNET_VERSION=v0.60.0
+ARG XNET_VERSION=v0.64.0
 ARG TEXT_VERSION=v0.41.0
 ARG SPDYSTREAM_VERSION=v0.5.1
-ARG OTEL_VERSION=v1.41.0
+ARG OTEL_VERSION=v1.47.0
 ARG SYS_VERSION=v0.44.0
 RUN git clone --depth 1 -b ${KUBECTL_VERSION} https://github.com/kubernetes/kubernetes /src
 RUN apt-get update -qq && apt-get install -qqy --no-install-recommends jq rsync
@@ -308,7 +309,7 @@ RUN date && mkdir /tmp/cookiecutter-templates && \
     pip install --force-reinstall --no-binary charset-normalizer charset-normalizer==3.4.9 && \
     pip install --force-reinstall --no-binary pyyaml pyyaml && \
     pip install --upgrade "httplib2>=0.32.0" && \
-    pip uninstall -y hatch virtualenv && \
+    pip uninstall -y hatch virtualenv python-discovery filelock && \
     pip uninstall -y pip && \
     rm -rf /tmp/requirements.txt && \
     chmod -R 777 /tmp/cookiecutter-templates && \

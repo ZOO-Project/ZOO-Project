@@ -235,6 +235,10 @@ def runDismiss(conf,inputs,outputs):
 
 def browse(conf,inputs,outputs):
     import os
+    if "zooServicesNamespace" not in conf or "namespace" not in conf["zooServicesNamespace"]:
+        res = securityIn(conf, inputs, outputs)
+        if res != zoo.SERVICE_SUCCEEDED:
+            return res
 
     user_namespace = None
     if "zooServicesNamespace" in conf and "namespace" in conf["zooServicesNamespace"]:
