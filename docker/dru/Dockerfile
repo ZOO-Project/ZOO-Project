@@ -309,7 +309,7 @@ RUN date && mkdir /tmp/cookiecutter-templates && \
     pip install --force-reinstall --no-binary charset-normalizer charset-normalizer==3.4.9 && \
     pip install --force-reinstall --no-binary pyyaml pyyaml && \
     pip install --upgrade "httplib2>=0.32.0" && \
-    pip uninstall -y hatch virtualenv python-discovery filelock && \
+    pip uninstall -y hatch virtualenv && \
     pip uninstall -y pip && \
     rm -rf /tmp/requirements.txt && \
     chmod -R 777 /tmp/cookiecutter-templates && \
