@@ -258,7 +258,10 @@ int main(int argc, char *argv[]) {
 	    }
 	    
 	    // Node should be used for defining Complex ComplexData
-	    if(CSG_String(param->Get_Type_Identifier()).is_Same_As(CSG_String("color"))){
+	    // The ZOO-Kernel cannot set these types: SAGA uses their default value
+	    if(CSG_String(param->Get_Type_Identifier()).is_Same_As(CSG_String("color")) ||
+	       CSG_String(param->Get_Type_Identifier()).is_Same_As(CSG_String("colors"),true) ||
+	       CSG_String(param->Get_Type_Identifier()).is_Same_As(CSG_String("choices"),true)){
 	      
 	    }
 	    else if(CSG_String(param->Get_Type_Identifier()).is_Same_As(CSG_String("date"),true)){
@@ -415,7 +418,10 @@ int main(int argc, char *argv[]) {
 		fprintf(stdout1,"   </Default>\n");
 		fprintf(stdout1,"  </LiteralData>\n");	
 	      }
-	      if(CSG_String(param->Get_Type_Identifier()).is_Same_As(CSG_String("choice"),true)){
+	      // SAGA data type parameters ("datatype") are choices too
+	      if(CSG_String(param->Get_Type_Identifier()).is_Same_As(CSG_String("choice"),true)
+		 ||
+		 CSG_String(param->Get_Type_Identifier()).is_Same_As(CSG_String("datatype"),true)){
 		CSG_Parameter_Choice* choice=param->asChoice();
 		if(choice!=NULL){
 		  fprintf(stdout1,"  <LiteralData>\n");
