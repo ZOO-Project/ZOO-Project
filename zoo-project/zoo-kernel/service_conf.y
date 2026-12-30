@@ -227,6 +227,8 @@ STag
         current_element=createEmptyElements();
       }
       wait_outputs=1;
+      wait_nested=false;
+      nested_level=0;
       current_data=2;
       previous_data=2;
     }
@@ -931,6 +933,10 @@ int getServiceFromFile(maps* conf,const char* file,service** service){
     freeElements(&current_element);
     free(current_element);
     current_element=NULL;
+  }
+  if(curr_key!=NULL){
+    free(curr_key);
+    curr_key=NULL;
   }
   my_service=NULL;
 
