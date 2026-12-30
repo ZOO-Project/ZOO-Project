@@ -22,6 +22,7 @@
  * THE SOFTWARE.
  */
 
+#include <ctype.h>
 #include "server_internal.h"
 #include "service_internal.h"
 #include "response_print.h"
@@ -564,34 +565,30 @@ char *base64d(const char *input, int length,int* red)
  * @param in the map containing the value to split
  */
 void readBase64(map **in){
-  char *res = NULL;
-  char *curs = (*in)->value;
-  int i = 0;
-  for (i = 0; i <= strlen ((*in)->value) / 64;
-       i++)
+  const char *curs = (*in)->value;
+  size_t len = strlen (curs);
+  size_t pos = 0, col = 0;
+  // One new line every 64 characters, a last one and the final \0
+  char *res = (char *) malloc ((len + len / 64 + 2) * sizeof (char));
+  if (res == NULL)
+    return;
+  for (; *curs != '\0'; curs++)
     {
-      if (res == NULL)
-	res =
-	  (char *) malloc (65 * sizeof (char));
-      else
-	res =
-	  (char *) realloc (res,
-			    (((i + 1) * 65) +
-			     i) * sizeof (char));
-      int csize = i * 65;
-      strncpy (res + csize, curs, 64);
-      if (i == strlen ((*in)->value) / 64)
-	strcat (res, "\n\0");
-      else
+      // The value can already be split in lines
+      if (isspace ((unsigned char) *curs))
+	continue;
+      res[pos++] = *curs;
+      if (++col == 64)
 	{
-	  strncpy (res + (((i + 1) * 64) + i),
-		   "\n\0", 2);
-	  curs += 64;
+	  res[pos++] = '\n';
+	  col = 0;
 	}
     }
+  if (col > 0)
+    res[pos++] = '\n';
+  res[pos] = '\0';
   free ((*in)->value);
-  (*in)->value = zStrdup (res);
-  free (res);
+  (*in)->value = res;
 }
 
 
