@@ -24,7 +24,7 @@
 
 mkdir -p /tmp/zTmp/statusInfos
 
-CMD="curl -o /tmp/toto.out http://zoo-project-dru-rabbitmq:15672"
+CMD="curl -o /tmp/toto.out http://${ZOO_RABBITMQ_HOST:-zoo-project-dru-rabbitmq}:15672"
 $CMD
 
 if [ -e /tmp/toto.out ]; then echo "Should start" ; else echo wait; sleep 1; $CMD ; fi 
@@ -38,6 +38,7 @@ touch /var/log/zoofpm.log
 sleep 5
 
 if [ "$(id -u)" = "0" ]; then
+	chown www-data /var/log/zoofpm.log
 	su www-data -s /bin/bash -c "cd /usr/lib/cgi-bin; ./zoo_loader_fpm ./main.cfg 2> /var/log/zoofpm.log >> /var/log/zoofpm.log"
 else
 	cd /usr/lib/cgi-bin
