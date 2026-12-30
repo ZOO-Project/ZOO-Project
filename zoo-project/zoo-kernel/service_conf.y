@@ -945,6 +945,7 @@ int getServiceFromFile(maps* conf,const char* file,service** service){
   wait_outputs=-1;
   wait_data=false;
   wait_nested=false;
+  nested_level=0;
 //data=-1;
   ::data=-1; // knut: add namespace to avoid ambiguous symbol
   previous_data=1;
