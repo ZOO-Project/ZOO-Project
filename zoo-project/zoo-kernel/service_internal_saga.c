@@ -259,6 +259,24 @@ bool sagaLoadInput(CSG_Parameter* param,map* arg){
 }
 
 /**
+ * Set the value of a SAGA-GIS choice parameter from an index or a label.
+ *
+ * The value is an index only if it is a whole number: a label can start with
+ * a digit (for instance "4 byte floating point number").
+ *
+ * @param param the parameter to set
+ * @param value the index or the label of the item to select
+ */
+static void sagaSetChoice(CSG_Parameter* param,const char* value){
+  char* end=NULL;
+  int val=(int)strtol(value,&end,10);
+  if(end==value || *end!='\0')
+    param->Set_Value(CSG_String(value));
+  else
+    param->Set_Value(val);
+}
+
+/**
  * Extract all SAGA-GIS parameters from a parameters list and set its values to
  * the one defined in the map.
  *
@@ -313,15 +331,12 @@ bool sagaSetParameters(CSG_Parameters *params,map* argument){
 	      }
 	      break;
 	    case PARAMETER_TYPE_Choice:
-	      {
-		int val=(int)strtol(inmap->value,(char**)NULL,10);
-		if(val==0 && strncasecmp(inmap->value,"0",1)!=0)
-		  param->Set_Value(CSG_String(inmap->value));
-		else
-		  param->Set_Value(val);
-	      }
+	      sagaSetChoice(param,inmap->value);
 	      break;
 	    default:
+	      // Data type parameters are choices, not all SAGA versions have their type constant
+	      if(CSG_String(param->Get_Type_Identifier()).is_Same_As(CSG_String("datatype"),true))
+		sagaSetChoice(param,inmap->value);
 	      break;
 	    }
 	}else{
