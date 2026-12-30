@@ -127,9 +127,10 @@ int isValidProcessId(const char *pccPid){
  * The services are listed in the [hidden_wps_services] section of the
  * main.cfg file (length, service, service_1, ...). The comparison is
  * case-insensitive (the zcfg file lookup of DescribeProcess is). The
- * "Deploy" and "Replace" entries also designate the service set as
- * deploy_service_provider in the [servicesNamespace] section, the
- * "Undeploy" entry the one set as undeploy_service_provider.
+ * "*" entry hides every service. When the section is defined, the
+ * services set as deploy_service_provider and undeploy_service_provider
+ * in the [servicesNamespace] section are always hidden, even if they
+ * are not explicitly listed.
  *
  * @param pmsConf the maps containing the settings of the main.cfg file
  * @param pccService the service identifier
@@ -139,8 +140,12 @@ int isHiddenWpsService(maps* pmsConf,const char* pccService){
   maps* pmsHidden=getMaps(pmsConf,"hidden_wps_services");
   if(pmsHidden==NULL || pccService==NULL)
     return 0;
-  map* pmDeploy=getMapFromMaps(pmsConf,"servicesNamespace","deploy_service_provider");
-  map* pmUndeploy=getMapFromMaps(pmsConf,"servicesNamespace","undeploy_service_provider");
+  const char* apccProviders[]={"deploy_service_provider","undeploy_service_provider",NULL};
+  for(int i=0;apccProviders[i]!=NULL;i++){
+    map* pmProvider=getMapFromMaps(pmsConf,"servicesNamespace",apccProviders[i]);
+    if(pmProvider!=NULL && strcasecmp(pmProvider->value,pccService)==0)
+      return 1;
+  }
   int iLen=1;
   map* pmLength=getMap(pmsHidden->content,"length");
   if(pmLength!=NULL)
@@ -149,16 +154,8 @@ int isHiddenWpsService(maps* pmsConf,const char* pccService){
     map* pmService=getMapArray(pmsHidden->content,"service",i);
     if(pmService==NULL || pmService->value==NULL)
       continue;
-    if(strcasecmp(pmService->value,pccService)==0)
-      return 1;
-    if(pmDeploy!=NULL &&
-       (strcasecmp(pmService->value,"Deploy")==0 ||
-        strcasecmp(pmService->value,"Replace")==0) &&
-       strcasecmp(pmDeploy->value,pccService)==0)
-      return 1;
-    if(pmUndeploy!=NULL &&
-       strcasecmp(pmService->value,"Undeploy")==0 &&
-       strcasecmp(pmUndeploy->value,pccService)==0)
+    if(strcmp(pmService->value,"*")==0 ||
+       strcasecmp(pmService->value,pccService)==0)
       return 1;
   }
   return 0;

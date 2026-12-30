@@ -5443,6 +5443,20 @@ int runRequest(map** inputs) {
     else
       {
         r_inputs = getMap (request_inputs, "JobId");
+        if(isHiddenWpsService(pmsaConfig,"*")==1){
+          ZOO_WARNING("WPS %s request rejected",REQUEST);
+          errorException (&pmsaConfig,_("This request is not available through WPS."),
+                          "InvalidParameterValue", "request");
+          freeMaps (&pmsaConfig);
+          free (pmsaConfig);
+          if(zooRegistry!=NULL){
+            freeRegistry(&zooRegistry);
+            free(zooRegistry);
+          }
+          free (REQUEST);
+          free (SERVICE_URL);
+          return 1;
+        }
         if(reqId>nbReqIdentifier){
           if (strncasecmp (REQUEST, "GetStatus", 9) == 0 ||
               strncasecmp (REQUEST, "GetResult", 9) == 0){

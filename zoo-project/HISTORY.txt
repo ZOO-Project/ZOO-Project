@@ -1,10 +1,12 @@
 Version 2.1.1-dev
+  * Support service=* in [hidden_wps_services] to hide every service from WPS,
+  WPS 2.0 GetStatus, GetResult and Dismiss requests are then rejected.
+  * Always hide the deploy_service_provider and undeploy_service_provider
+  services from WPS when [hidden_wps_services] is defined.
   * Add [hidden_wps_services] section to the main.cfg file: the listed
-  services (case-insensitive; Deploy / Replace and Undeploy designate the
-  deploy_service_provider and undeploy_service_provider services) are not
-  listed in WPS GetCapabilities / DescribeProcess all, and WPS DescribeProcess
-  and Execute requests targeting them return the same exception as an unknown
-  process.
+  services are not listed in WPS GetCapabilities / DescribeProcess all, and WPS
+  DescribeProcess and Execute requests targeting them return the same exception
+  as an unknown process.
   * WPS Execute of a hidden service is only accepted for internal redirects of
   the web server setting the ZOO_WPS_INTERNAL environment variable
   (REDIRECT_ZOO_WPS_INTERNAL after a mod_rewrite internal redirect) to the
