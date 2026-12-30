@@ -658,6 +658,7 @@ int sagaExportOGR(maps** conf, maps** in){
   sagaExecuteCmd(conf,"io_gdal","4",arg);
   freeMap(&arg);
   free(arg);
+  return true;
 }
 
 /**
@@ -736,6 +737,7 @@ int sagaExportGDAL(maps** conf, maps** in/*,CSG_Parameter* param*/){
   }
   freeMap(&arg);
   free(arg);
+  return true;
 }
 
 /**
@@ -842,6 +844,7 @@ int sagaImportGDAL(maps** conf, maps** in){
     freeMap(&l);
     free(l);
   }
+  return true;
 }
 
 /**
@@ -885,6 +888,7 @@ int sagaImportOGR(maps** conf, maps** in){
     freeMap(&l);
     free(l);
   }
+  return true;
 }
 
 /**
@@ -987,6 +991,7 @@ int sagaImportTable(maps** conf, maps** in){
     freeMap(&l);
     free(l);
   }
+  return true;
 }
 
 /**
@@ -1038,6 +1043,7 @@ int sagaImportPC(maps** conf, maps** in){
     freeMap(&l);
     free(l);
   }
+  return true;
 }
 
 /**
