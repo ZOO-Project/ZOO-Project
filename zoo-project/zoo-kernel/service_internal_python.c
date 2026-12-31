@@ -486,6 +486,34 @@ PyDictObject* PyDict_FromMaps(maps* t){
 }
 
 /**
+ * Convert a map value having a size to a Python object: a string when it is
+ * valid UTF-8, otherwise bytes (PyUnicode_FromStringAndSize returns NULL for
+ * them and storing NULL in a Python dictionary crashes).
+ *
+ * @param pccValue the value to convert
+ * @param pmSize the map containing the size of the value
+ * @param bLoaded false if the value may not be loaded in memory
+ * @return a new reference to a Python string, bytes or None if there is no
+ *  value
+ */
+static PyObject* PyObject_FromMapValue(const char* pccValue,map* pmSize,bool bLoaded){
+  Py_ssize_t iSize=atoi(pmSize->value);
+  // A binary value can start with a null byte
+  if(iSize<0 || (pccValue[0]=='\0' && !bLoaded)){
+    Py_INCREF(Py_None);
+    return Py_None;
+  }
+  PyObject* res=PyString_FromStringAndSize(pccValue,iSize);
+#if PY_MAJOR_VERSION >= 3
+  if(res==NULL){
+    PyErr_Clear();
+    res=PyBytes_FromStringAndSize(pccValue,iSize);
+  }
+#endif
+  return res;
+}
+
+/**
  * Convert a map to a Python dictionary
  *
  * @param t the map to convert
@@ -501,6 +529,10 @@ PyDictObject* PyDict_FromMap(map* t){
   map* pmUseFile=getMap(pmTmp,"use_file");
   map* pmCacheFile=getMap(pmTmp,"cache_file");
   map* pmType=getMapType(pmTmp);
+  map* pmToLoad=getMap(pmTmp,"to_load");
+  // Values decoded by ensureDecodedBase64 are always in memory
+  bool bLoaded=(pmToLoad==NULL || strcasecmp(pmToLoad->value,"false")!=0 ||
+		getMap(pmTmp,"base64_value")!=NULL);
   while(pmTmp!=NULL){
     PyObject* name=PyString_FromString(pmTmp->name);
     if(strcasecmp(pmTmp->name,"value")==0) {
@@ -529,12 +561,9 @@ PyDictObject* PyDict_FromMap(map* t){
 	    if(pmSize==NULL || pmUseFile!=NULL){
 	      lvalue=PyString_FromString(pmValue->value);
 	    }
-	    else{
-	      if(pmSize!=NULL && strlen(pmValue->value)>0)
-		lvalue=PyString_FromStringAndSize(pmValue->value,atoi(pmSize->value));
-	      else
-		lvalue=Py_None;
-	    }
+	    else
+	      lvalue=PyObject_FromMapValue(pmValue->value,pmSize,
+					   bLoaded || getMapArray(t,"base64_value",i)!=NULL);
 	    if(pmSize!=NULL){
 	      lsvalue=PyString_FromString(pmSize->value);
 	      hasSize=1;
@@ -594,11 +623,7 @@ PyDictObject* PyDict_FromMap(map* t){
 	  }
       }
       else if(pmSize!=NULL && pmUseFile==NULL){
-	PyObject* value;
-	if(strlen(pmTmp->value)>0)
-	  value=PyString_FromStringAndSize(pmTmp->value,atoi(pmSize->value));
-	else
-	  value=Py_None;
+	PyObject* value=PyObject_FromMapValue(pmTmp->value,pmSize,bLoaded);
 	if(PyDict_SetItem(res,name,value)<0){
 	  Py_DECREF(value);
 	  fprintf(stderr,"Unable to set key value pair...");
