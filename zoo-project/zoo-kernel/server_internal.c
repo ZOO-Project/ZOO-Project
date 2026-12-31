@@ -545,13 +545,15 @@ char *base64d(const char *input, int length,int* red)
   BIO *b64, *bmem;
   char *buffer = (char *)malloc(length+1);
   if(buffer){
-    memset(buffer, 0, length);
+    memset(buffer, 0, length+1);
+    *red=0;
     b64 = BIO_new(BIO_f_base64());
     if(b64){
       bmem = BIO_new_mem_buf((unsigned char*)input,length);
       bmem = BIO_push(b64, bmem);
       *red=BIO_read(bmem, buffer, length);
-      buffer[length-1]=0;
+      if(*red<0)
+        *red=0;
       BIO_free_all(bmem);
     }
   }
